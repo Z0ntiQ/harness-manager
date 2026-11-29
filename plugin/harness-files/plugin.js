@@ -130,6 +130,7 @@ const CSS = `
 `
 
 // ---- состояние (single source of truth; репорт на сервер = facts) ----
+let host = null            // корень панели; присваивается при регистрации
 let H = []                 // [{id,name,path,builtin,children,stats,open:Set,closed}]
 let filterQ = ''
 let full = localStorage.getItem(LS_FULL) === '1'
@@ -601,7 +602,7 @@ function renderTreeInto() {
 
 // ---- регистрация ----
 if (hermes?.register) {
-  const host = document.createElement('div')
+  host = document.createElement('div')
   host.style.cssText = 'position:fixed;left:-9999px;top:0;width:1100px;height:700px'
   document.body.appendChild(host)
   hermes.register({
