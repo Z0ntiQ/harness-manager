@@ -1,0 +1,388 @@
+/**
+ * harness-files — дерево файлов харнеса, намертво в интерфейсе чата.
+ * Чип «Харнес» живёт в хедере чата (titleBar.right, постоянный маунт).
+ * Клик открывает плавающую панель поверх чата: она не скроллится вместе с
+ * сообщениями. Закрытие панели оставляет только чип — «свёрнут в хедере».
+ * Панель: перетаскивается за шапку, ресайзится за угол. Размер запоминается,
+ * позиция при каждом открытии — дефолтная (по центру). Контракт пользователя
+ * от 29.11.2026.
+ * Данные: локальный сервер ~/MyAiWorkspace/harness-tree-viewer/serve.py :8791.
+ */
+import { haptic, Tip } from '@hermes/plugin-sdk'
+import { useEffect, useRef, useState } from 'react'
+import { jsx, jsxs } from 'react/jsx-runtime'
+
+const ID = 'harness-files'
+const API = 'http://127.0.0.1:8791'
+const LS_OPEN = 'htv.open'
+const LS_FULL = 'htv.full'
+const LS_SIZE = 'htv.size'
+const DEF_W = 800
+const DEF_H = 460
+
+// ---- палитра: токены в одном месте, правила только var() ----
+const CSS = `
+.htv-root{
+  --htv-bg:var(--card, var(--color-card, var(--color-popover, #10151c)));
+  --htv-fg:var(--foreground, var(--color-foreground, #e6ebf2));
+  --htv-mut:var(--muted-foreground, var(--color-muted-foreground, #93a0b0));
+  --htv-line:var(--border, var(--color-border, rgba(128,128,128,.22)));
+  --htv-acc:var(--accent, var(--color-primary, #4f8cff));
+  --htv-code:#1e242c; --htv-code-fg:#d7e0ea;
+  --htv-ok:#2f9e63; --htv-err:#d5484a; --htv-hl:#ffe27a;
+}
+.htv-chip{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 9px;border-radius:7px;
+  border:1px solid transparent;background:transparent;color:var(--htv-mut);font:500 12px/1 inherit;cursor:pointer}
+.htv-chip:hover{background:var(--chrome-action-hover,rgba(128,128,128,.14));color:var(--htv-fg)}
+.htv-chip.on{border-color:var(--htv-acc);color:var(--htv-fg)}
+/* позиция по умолчанию — по центру; во время перетаскивания comes inline left/top */
+.htv-panel{position:fixed;left:50%;transform:translateX(-50%);top:44px;z-index:1200;
+  max-width:calc(100vw - 24px);min-width:480px;min-height:300px;resize:both;
+  display:flex;flex-direction:column;border:1px solid var(--htv-line);border-radius:12px;
+  background:var(--htv-bg);color:var(--htv-fg);box-shadow:0 18px 48px rgba(0,0,0,.45);overflow:hidden}
+.htv-bar{display:flex;align-items:center;gap:10px;padding:0 12px;height:38px;flex:none;
+  border-bottom:1px solid var(--htv-line);cursor:grab;user-select:none}
+.htv-bar:active{cursor:grabbing}
+.htv-title{font:600 13px/1 inherit}
+.htv-stat{font:400 11px/1 inherit;color:var(--htv-mut)}
+.htv-spacer{flex:1}
+.htv-search{height:26px;width:200px;border-radius:7px;border:1px solid var(--htv-line);background:transparent;
+  color:var(--htv-fg);padding:0 8px;font:400 12px/1 inherit;outline:none}
+.htv-search:focus{border-color:var(--htv-acc)}
+.htv-lbl{display:inline-flex;align-items:center;gap:6px;font:400 12px/1 inherit;color:var(--htv-mut);cursor:pointer;user-select:none}
+.htv-btn{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:7px;
+  border:1px solid var(--htv-line);background:transparent;color:var(--htv-fg);font:500 12px/1 inherit;cursor:pointer}
+.htv-btn:hover{background:var(--chrome-action-hover,rgba(128,128,128,.14))}
+.htv-btn.pri{background:var(--htv-acc);border-color:var(--htv-acc);color:#fff}
+.htv-btn.ghost{border:none;color:var(--htv-mut)}
+.htv-body{display:flex;min-height:0;flex:1}
+.htv-tree{width:clamp(220px,32%,380px);flex:none;border-right:1px solid var(--htv-line);overflow:auto;padding:6px 0}
+.htv-row{display:flex;align-items:center;gap:6px;padding:3px 10px;cursor:pointer;white-space:nowrap;border-radius:0}
+.htv-row:hover{background:var(--chrome-action-hover,rgba(128,128,128,.12))}
+.htv-row.sel{background:color-mix(in srgb,var(--htv-acc) 22%,transparent)}
+.htv-arw{display:inline-block;width:10px;font-size:9px;color:var(--htv-mut);transition:transform .12s}
+.htv-arw.op{transform:rotate(90deg)}
+.htv-nm{font:400 12.5px/1.5 inherit}
+.htv-nm.dir{font-weight:500}
+.htv-cnt{color:var(--htv-mut);font-size:10.5px;margin-left:6px}
+.htv-empty{color:var(--htv-mut);font-size:10.5px;margin-left:6px}
+/* просмотр файла — прямо в правой области, без модалки и без карточки метаданных */
+.htv-view{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
+.htv-vbar{display:flex;align-items:center;gap:10px;padding:0 12px;height:34px;flex:none;
+  border-bottom:1px solid var(--htv-line)}
+.htv-ph{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:var(--htv-mut);font:400 13px/1.6 inherit;text-align:center}
+.htv-code{font:400 12.5px/1.65 ui-monospace,monospace;background:var(--htv-code);color:var(--htv-code-fg);
+  padding:12px 14px;border-radius:9px;overflow:auto;white-space:pre;margin:0;flex:1;min-height:0}
+.htv-ta{width:100%;flex:1;min-height:0;resize:none;border:none;outline:none;padding:12px 14px;border-radius:9px;
+  font:400 12.5px/1.65 ui-monospace,monospace;background:var(--htv-code);color:var(--htv-code-fg);box-sizing:border-box}
+.htv-hl{background:var(--htv-hl);border-radius:3px;padding:0 2px;color:#1c1c1c}
+.htv-warn{font:400 11.5px/1.4 inherit;color:#e0a94f}
+.htv-save{background:var(--htv-ok);border-color:var(--htv-ok);color:#fff}
+.htv-toast{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);padding:7px 14px;border-radius:8px;
+  background:var(--htv-acc);color:#fff;font:500 12px/1 inherit;box-shadow:0 8px 24px rgba(0,0,0,.4);z-index:6}
+.htv-off{padding:30px;color:var(--htv-mut);font:400 13px/1.7 inherit}
+.htv-off code{background:rgba(128,128,128,.16);padding:1px 6px;border-radius:5px}
+`
+
+// ---- утилиты ----
+function esc(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }
+function codeHtml(text, term) {
+  let body = esc(text)
+  if (term) {
+    const t = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    body = body.replace(new RegExp(t, 'gi'), m => '<mark class="htv-hl">' + m + '</mark>')
+  }
+  return '<span class="htv-ln">' + body + '\n</span>'
+}
+
+function apiGet(url, opts) {
+  return fetch(url, opts).then(r => (r.ok ? r.json() : Promise.reject(new Error('http ' + r.status))))
+}
+
+// CSS вставляется под своим id и ПЕРЕЗАПИСЫВАЕТСЯ при каждой загрузке модуля.
+// Флаг на window ломал горячую перезагрузку: обновлённый CSS не попадал в документ.
+function injectCss() {
+  let s = document.getElementById('htv-style')
+  if (!s) {
+    s = document.createElement('style')
+    s.id = 'htv-style'
+    document.head.appendChild(s)
+  }
+  s.textContent = CSS
+}
+injectCss()
+
+function readSize() {
+  try {
+    const g = JSON.parse(localStorage.getItem(LS_SIZE) || 'null')
+    if (g && Number.isFinite(g.w) && Number.isFinite(g.h) && g.w >= 480 && g.h >= 300) return g
+  } catch (e) {}
+  return { w: DEF_W, h: DEF_H }
+}
+
+// ---- дерево ----
+function Node({ n, depth, open, setOpen, filter, sel, pick }) {
+  const hit = filter && n.name.toLowerCase().includes(filter)
+  const rowCls = 'htv-row' + (sel === n.path ? ' sel' : '')
+  const pad = { paddingLeft: 10 + depth * 14 + 'px' }
+  if (n.type === 'dir') {
+    const op = open.has(n.path)
+    // kids уже отсортированы сервером (папки первыми, имена по алфавиту).
+    const kids = (n.children || [])
+      .map(c => jsx(Node, { n: c, depth: depth + 1, open, setOpen, filter, sel, pick }, c.path))
+    if (filter && !hit && kids.length === 0) return null
+    const show = filter || op
+    return jsxs('div', {
+      children: [
+        jsxs('div', {
+          className: rowCls, style: pad,
+          onClick: () => { haptic('tap'); setOpen(s => { const t = new Set(s); t.has(n.path) ? t.delete(n.path) : t.add(n.path); return t }) },
+          children: [
+            jsx('span', { className: 'htv-arw' + (show && !filter ? ' op' : ''), children: '▶' }),
+            jsx('span', { className: 'htv-nm dir', children: '📁 ' + n.name }),
+            jsx('span', { className: 'htv-cnt', children: (n.dirs || 0) + ' папок · ' + (n.files || 0) + ' файлов' })
+          ]
+        }),
+        show ? jsx('div', { children: kids }) : null
+      ]
+    })
+  }
+  if (filter && !hit) return null
+  return jsx('div', {
+    className: rowCls, style: pad,
+    onClick: () => { haptic('tap'); pick(n) },
+    children: jsxs('span', { className: 'htv-nm', children: ['📄 ', n.name] })
+  })
+}
+
+// ---- панель ----
+function TreeApp({ open, setOpen }) {
+  const [tree, setTree] = useState(null)
+  const [stats, setStats] = useState(null)
+  const [openDirs, setOpenDirs] = useState(new Set())
+  const [filter, setFilter] = useState('')
+  const [full, setFull] = useState(() => localStorage.getItem(LS_FULL) === '1')
+  const [sel, setSel] = useState(null)
+  const [info, setInfo] = useState(null)          // ответ /api/file
+  const [view, setView] = useState(null)          // {content,orig,edit,saved} — просмотр/правка файла
+  const [err, setErr] = useState(false)
+  const [size, setSize] = useState(readSize)      // {w,h} — переживает закрытие (LS_SIZE)
+  const [pos, setPos] = useState(null)            // {x,y} — только в текущем открытии; всегда null при старте
+  const panelRef = useRef(null)
+  const dragRef = useRef(null)
+
+  const load = () => {
+    setErr(false)
+    apiGet(API + '/api/tree?full=' + (full ? '1' : '0'))
+      .then(t => {
+        // контракт serve.py: {root: имя, children: […]}; свод считаем сами
+        const root = { name: t.root || 'root', path: '', type: 'dir', children: t.children || [] }
+        const walk = n => {
+          let d = 0, f = 0
+          for (const c of n.children || []) {
+            if (c.type === 'dir') { const r = walk(c); d += r.d + 1; f += r.f }
+            else { c.size = Number(c.size) || 0; f += 1 }
+          }
+          n.dirs = d; n.files = f
+          return { d, f }
+        }
+        const r = walk(root)
+        setStats({ dirs: r.d, files: r.f })
+        setTree(root)
+        setOpenDirs(new Set(['']))
+      })
+      .catch(() => setErr(true))
+  }
+  useEffect(() => { if (open) load() }, [full, open])
+  useEffect(() => { try { localStorage.setItem(LS_FULL, full ? '1' : '0') } catch (e) {} }, [full])
+  // позиция всегда дефолтная при каждом открытии (размер при этом сохраняется)
+  useEffect(() => { if (open) setPos(null) }, [open])
+
+  const commitSize = () => {
+    const el = panelRef.current
+    if (!el) return
+    const r = el.getBoundingClientRect()
+    const w = Math.round(r.width), h = Math.round(r.height)
+    setSize(s => {
+      if (s.w === w && s.h === h) return s
+      try { localStorage.setItem(LS_SIZE, JSON.stringify({ w, h })) } catch (e) {}
+      return { w, h }
+    })
+  }
+
+  const startDrag = e => {
+    if (e.target.closest('input,button,label')) return
+    const el = panelRef.current
+    if (!el) return
+    const start = el.getBoundingClientRect()
+    setPos({ x: start.left, y: start.top })
+    const sx = e.clientX, sy = e.clientY
+    dragRef.current = true
+    const onMove = ev => {
+      const w = start.width, h = start.height
+      const x = Math.min(Math.max(start.left + ev.clientX - sx, 8), window.innerWidth - w - 8)
+      const y = Math.min(Math.max(start.top + ev.clientY - sy, 8), window.innerHeight - h - 8)
+      setPos({ x, y })
+    }
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      dragRef.current = false
+      commitSize()
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+  }
+
+  const pick = n => {
+    setSel(n.path)
+    setView(null)
+    apiGet(API + '/api/file?path=' + encodeURIComponent(n.path))
+      .then(d => {
+        setInfo(d)
+        if (d.editable) setView({ content: d.content, orig: d.content, edit: false, saved: null })
+      })
+      .catch(() => setErr(true))
+  }
+  const closeView = () => { setInfo(null); setView(null); setSel(null) }
+
+  const save = () => {
+    apiGet(API + '/api/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: info.path, content: view.content })
+    })
+      .then(() => {
+        setView(v => ({ ...v, orig: v.content, saved: 'ok' }))
+        setTimeout(() => setView(v => (v ? { ...v, saved: null } : v)), 1600)
+      })
+      .catch(() => setView(v => (v ? { ...v, saved: 'err' } : v)))
+  }
+  const revert = () => setView(v => ({ ...v, content: v.orig, edit: false }))
+
+  useEffect(() => {
+    const onKey = e => {
+      if (e.key !== 'Escape') return
+      if (view && view.edit) revert()
+      else if (info) closeView()
+      else setOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [view, info, setOpen])
+
+  if (!open) return null
+  const term = filter.trim()
+  const f = term.length >= 2 ? term.toLowerCase() : ''
+
+  const style = { width: size.w + 'px', height: size.h + 'px' }
+  if (pos) { style.left = pos.x + 'px'; style.top = pos.y + 'px'; style.transform = 'none' }
+
+  return jsxs('div', { className: 'htv-root', children: [
+    jsxs('div', { className: 'htv-panel', ref: panelRef, style, onPointerUp: commitSize, children: [
+      // строка панели — перетаскивание за неё
+      jsxs('div', { className: 'htv-bar', onPointerDown: startDrag, children: [
+        jsx('span', { className: 'htv-title', children: '🗂 Харнес · файлы' }),
+        tree && stats ? jsx('span', { className: 'htv-stat', children: ' ' + stats.dirs + ' папок · ' + stats.files + ' файлов' }) : null,
+        err ? jsx('span', { className: 'htv-stat', children: ' · сервер недоступен' }) : null,
+        jsx('span', { className: 'htv-spacer' }),
+        jsx('input', { className: 'htv-search', placeholder: 'фильтр по имени…', value: filter,
+          onChange: e => setFilter(e.target.value), onPointerDown: e => e.stopPropagation() }),
+        jsxs('label', { className: 'htv-lbl', children: [
+          jsx('input', { type: 'checkbox', checked: full, onChange: e => setFull(e.target.checked) }),
+          'всё дерево'
+        ] }),
+        jsx('button', { className: 'htv-btn ghost', type: 'button', title: 'Обновить', onClick: load, children: '⟳' }),
+        jsx('button', { className: 'htv-btn ghost', type: 'button', title: 'Свернуть в хедер',
+          onClick: () => { haptic('tap'); setOpen(false) }, children: '✕' })
+      ] }),
+      // тело
+      jsxs('div', { className: 'htv-body', children: [
+        err && !tree
+          ? jsx('div', { className: 'htv-ph', style: { flex: 1 }, children: jsxs('div', { className: 'htv-off', children: [
+              'Сервер файлов не запущен. Запустить:',
+              jsx('div', { style: { marginTop: 8 }, children: jsx('code', { children: 'python3 ~/MyAiWorkspace/harness-tree-viewer/serve.py' }) }),
+              jsx('button', { className: 'htv-btn', style: { marginTop: 10 }, type: 'button',
+                onClick: () => navigator.clipboard && navigator.clipboard.writeText('python3 ~/MyAiWorkspace/harness-tree-viewer/serve.py'),
+                children: 'Скопировать команду' })
+            ] }) })
+          : jsxs('div', { style: { display: 'contents' }, children: [
+              jsx('div', { className: 'htv-tree', children: tree ? jsx(Node, {
+                n: tree, depth: 0, open: openDirs, setOpen: setOpenDirs, filter: f, sel, pick
+              }) : jsx('div', { className: 'htv-empty', style: { padding: 10 }, children: '…' }) }),
+              view
+                ? jsxs('div', { className: 'htv-view', children: [
+                    jsxs('div', { className: 'htv-vbar', children: [
+                      jsxs('label', { className: 'htv-lbl', children: [
+                        jsx('input', { type: 'checkbox', checked: view.edit,
+                          onChange: e => setView(v => ({ ...v, edit: e.target.checked })) }),
+                        'режим редактирования'
+                      ] }),
+                      view.content !== view.orig ? jsx('span', { className: 'htv-warn', children: '● несохранённые изменения' }) : null,
+                      jsx('span', { className: 'htv-spacer' }),
+                      view.content !== view.orig && !view.edit
+                        ? jsx('button', { className: 'htv-btn ghost', type: 'button', onClick: revert, children: '↩ откатить' })
+                        : null,
+                      view.edit
+                        ? jsx('button', { className: 'htv-btn' + (view.content === view.orig ? ' ghost' : ' htv-save'), type: 'button',
+                            disabled: view.content === view.orig, onClick: save, children: 'Сохранить' })
+                        : null,
+                      jsx('button', { className: 'htv-btn ghost', type: 'button', title: 'Закрыть файл (Esc)',
+                        onClick: closeView, children: '✕' })
+                    ] }),
+                    view.edit
+                      ? jsx('textarea', { className: 'htv-ta', spellCheck: false, value: view.content,
+                          onChange: e => setView(v => ({ ...v, content: e.target.value })) })
+                      : jsx('pre', { className: 'htv-code', dangerouslySetInnerHTML: { __html: codeHtml(view.content, term && (info.path.split('/').pop() || '').includes(term) ? term : '') } }),
+                    view.saved === 'ok' ? jsx('div', { className: 'htv-toast', children: 'Сохранено на диск' }) : null,
+                    view.saved === 'err' ? jsx('div', { className: 'htv-toast', style: { background: 'var(--htv-err)' }, children: 'Ошибка сохранения' }) : null
+                  ] })
+                : info
+                  ? jsx('div', { className: 'htv-ph', children: jsxs('div', { children: [
+                      info.note || 'Просмотр этого файла недоступен',
+                      jsx('button', { className: 'htv-btn ghost', type: 'button', style: { marginTop: 10 },
+                        onClick: closeView, children: 'Закрыть' })
+                    ] }) })
+                  : jsx('div', { className: 'htv-ph', children: jsxs('div', { children: [
+                      '← выбери файл в дереве',
+                      jsx('div', { style: { fontSize: '11.5px', marginTop: 4 }, children: 'содержимое откроется прямо здесь' })
+                    ] }) })
+            ] })
+      ] })
+    ] })
+  ] })
+}
+
+// ---- чип в хедере ----
+function HeaderChip() {
+  const [open, setOpen] = useState(() => {
+    try { return localStorage.getItem(LS_OPEN) === '1' } catch (e) { return false }
+  })
+  useEffect(() => { try { localStorage.setItem(LS_OPEN, open ? '1' : '0') } catch (e) {} }, [open])
+  return jsxs('div', { style: { display: 'contents' }, children: [
+    jsx(Tip, {
+      label: open ? 'Файлы харнеса — скрыть (Esc)' : 'Файлы харнеса — открыть дерево',
+      children: jsx('button', {
+        className: 'htv-chip' + (open ? ' on' : ''),
+        type: 'button',
+        onClick: () => { haptic('tap'); setOpen(o => !o) },
+        children: '🗂 Харнес'
+      })
+    }),
+    jsx(TreeApp, { open, setOpen })
+  ] })
+}
+
+export default {
+  id: ID,
+  name: 'Harness Files',
+  register(ctx) {
+    // Чип живёт в хедере чата (titleBar.right) и не размонтируется при навигации.
+    ctx.register({
+      id: 'chip',
+      area: 'titleBar.right',
+      order: 140,
+      render: () => jsx(HeaderChip, {})
+    })
+  }
+}
