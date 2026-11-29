@@ -154,7 +154,10 @@ const isRecent = n => n.mtime && Date.now() / 1000 - n.mtime < RECENT_S
 function hoverOn(el, n) {
   hoverOff()
   tipTimer = setTimeout(() => {
-    tipEl = jsx('div', { className: 'htv-tip', children: 'изменён: ' + fmtDate(n.mtime) })
+    tipEl = jsx('div', { className: 'htv-tip', children: (
+      // «обновлён» если правили после создания; иначе «создан» (29.11.2026).
+      (!n.btime || n.mtime - n.btime <= 60 ? 'создан: ' : 'обновлён: ')
+      + fmtDate(!n.btime || n.mtime - n.btime <= 60 ? n.btime : n.mtime)) })
     document.body.appendChild(tipEl)
     const r = el.getBoundingClientRect()
     tipEl.style.left = Math.max(8, Math.min(r.right + 8, innerWidth - tipEl.offsetWidth - 8)) + 'px'

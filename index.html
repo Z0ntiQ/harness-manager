@@ -202,9 +202,14 @@ function esc(s){return s.replace(/[&<>]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;
 let tipTimer = null;
 const fmtDate = m => new Date(m * 1000).toLocaleString('ru-RU',
   {day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit'});
+function tipLabel(node){
+  // «обновлён» если файл/папку правили после создания; иначе «создан» (29.11.2026).
+  const created = !node.btime || node.mtime - node.btime <= 60
+  return (created ? 'создан: ' : 'обновлён: ') + fmtDate(created ? node.btime : node.mtime)
+}
 function showTip(row, node){
   const t = $('tip'), r = row.getBoundingClientRect();
-  t.textContent = 'изменён: ' + fmtDate(node.mtime);
+  t.textContent = tipLabel(node);
   t.hidden = false;
   t.style.left = Math.max(8, Math.min(r.right + 8, innerWidth - t.offsetWidth - 8)) + 'px';
   t.style.top = Math.max(8, r.top + (r.height - t.offsetHeight) / 2) + 'px';

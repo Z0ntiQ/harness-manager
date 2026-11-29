@@ -56,6 +56,17 @@ def safe_path(rel):
     return p
 
 
+def _btime(p):
+    # Время создания: birthtime (macOS), иначе ctime как ближайшая оценка.
+    try:
+        return int(os.stat(p).st_birthtime)
+    except (OSError, AttributeError):
+        try:
+            return int(os.path.getctime(p))
+        except OSError:
+            return 0
+
+
 def _mtime(p):
     try:
         return int(os.path.getmtime(p))
@@ -87,6 +98,7 @@ def build_tree(abs_dir, rel='', full=False):
             # плюс mtime самой папки (добавление/удаление записи, 29.11.2026).
             m = max([_mtime(full_path)] + [c['mtime'] for c in children])
             dirs.append({'name': name, 'path': r, 'type': 'dir', 'mtime': m,
+                          'btime': _btime(full_path),
                          'children': children})
         elif os.path.isfile(full_path):
             ext = name.rsplit('.', 1)[1].lower() if '.' in name else ''
@@ -102,7 +114,7 @@ def build_tree(abs_dir, rel='', full=False):
             except OSError:
                 size = 0
             files.append({'name': name, 'path': r, 'type': 'file', 'size': size,
-                          'mtime': _mtime(full_path)})
+                          'mtime': _mtime(full_path), 'btime': _btime(full_path)})
     return dirs + files
 
 
