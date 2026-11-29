@@ -342,8 +342,22 @@ function TreeApp({ open, setOpen }) {
     else if (c.cmd === 'select' && c.path) doSelect(toKey(c.path))
     else if (c.cmd === 'close_file') { setView(null); setSel(null) }
     else if (c.cmd === 'reload') reloadSel()
+    else if (c.cmd === 'tree_reload') load()
     else if (c.cmd === 'full') setFull(c.arg === 'on')
+    else if (c.cmd === 'filter') setFilter(String(c.arg == null ? '' : c.arg))
+    else if (c.cmd === 'edit') setView(v => (v ? { ...v, edit: c.arg === 'on' } : v))
+    else if (c.cmd === 'content') setView(v => (v ? { ...v, edit: true, content: String(c.arg == null ? '' : c.arg) } : v))
+    else if (c.cmd === 'save') { const v = viewRef.current; if (v && v.content !== v.orig) save() }
+    else if (c.cmd === 'revert') { if (viewRef.current) revert() }
+    else if (c.cmd === 'section' && c.arg) {
+      const h = (hRef.current || []).find(x => x.id === c.arg)
+      if (h) patchH(h.id, { collapsed: !h.collapsed })
+    }
   }
+  // полллер держит applyCmd первой отрисовки — зовём через ref, иначе
+  // save/view в новых командах читают устаревшее замыкание
+  const applyCmdRef = useRef(null)
+  useEffect(() => { applyCmdRef.current = applyCmd })
   // поллер: 300 мс; сетевые ошибки тишины (сервер лёг — не спамим)
   useEffect(() => {
     let stop = false, busy = false
@@ -351,7 +365,7 @@ function TreeApp({ open, setOpen }) {
       if (stop || busy) return
       busy = true
       apiGet(API + '/api/ui/next')
-        .then(c => { busy = false; if (!stop && c && c.cmd) applyCmd(c) })
+        .then(c => { busy = false; if (!stop && c && c.cmd && applyCmdRef.current) applyCmdRef.current(c) })
         .catch(() => { busy = false })
     }
     const iv = setInterval(tick, 300)
@@ -404,10 +418,14 @@ function TreeApp({ open, setOpen }) {
         harnessIds: (hRef.current || []).map(x => x.id),
         openDirs: [...new Set(H.flatMap(x => [...x.open].map(bare)))],
         selected: info && info.path ? bare((info.h || 'default') + '/' + info.path) : null,
+        filter: filter || '',
+        edit: !!(view && view.edit),
+        dirty: !!(view && view.content !== view.orig),
+        sections_collapsed: (hRef.current || []).filter(x => x.collapsed).map(x => x.id),
         tree_w: treeW, recent: recentList(), objects: objectStates() })
     }).catch(() => {}), 200)
     return () => clearTimeout(t)
-  }, [open, full, H, sel, view, info, treeW])
+  }, [open, full, H, sel, view, info, treeW, filter])
 
   const load = () => {
     setErr(false)

@@ -93,6 +93,36 @@ class TestUiHttpEndpoints(unittest.TestCase):
         status, body = self._get('/api/ui/next')
         self.assertEqual(body.get('cmd'), 'reload')
 
+    def test_new_control_cmds_accepted(self):
+        """Мост-дополнение: filter/edit/content/save/revert/tree_reload/section в whitelist."""
+        cases = [
+            {'cmd': 'filter', 'arg': 'README'},
+            {'cmd': 'edit', 'arg': 'on'},
+            {'cmd': 'content', 'arg': 'текст'},
+            {'cmd': 'save'},
+            {'cmd': 'revert'},
+            {'cmd': 'tree_reload'},
+            {'cmd': 'section', 'arg': 'default'},
+        ]
+        for payload in cases:
+            status, body = self._post_json('/api/ui', payload)
+            self.assertEqual(status, 200, payload)
+            self.assertTrue(body.get('accepted'), payload)
+            status, got = self._get('/api/ui/next')
+            self.assertEqual(got.get('cmd'), payload['cmd'], payload)
+
+    def test_state_passes_control_fields(self):
+        """Репорт проходит поля наблюдения элементов 11-15 без изменений."""
+        payload = {'open': True, 'filter': 'README', 'edit': True, 'dirty': True,
+                   'sections_collapsed': ['default'], 'harnessIds': ['default']}
+        status, _ = self._post_json('/api/ui/state', payload)
+        self.assertEqual(status, 200)
+        status, got = self._get('/api/ui/state')
+        self.assertEqual(got.get('filter'), 'README')
+        self.assertTrue(got.get('edit'))
+        self.assertTrue(got.get('dirty'))
+        self.assertEqual(got.get('sections_collapsed'), ['default'])
+
     def test_post_command_then_next_returns_it(self):
         """POST /api/ui with valid cmd -> 200 accepted; GET /api/ui/next returns the command."""
         # Valid command

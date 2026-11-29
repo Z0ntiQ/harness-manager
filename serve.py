@@ -16,7 +16,8 @@
 Порт по умолчанию 8791. Корень дерева — путь аргументом (default harness-core).
 Команды /api/ui адресуют default-харнес (путь относительный; явный "<id>/"
 префикс выбирает добавленный корень). Пути в репорте /api/ui/state — все с
-префиксом "<id>/"; репорт содержит harnessIds — маркер ранящей версии плагина.
+префиксом "<id>/"; репорт содержит harnessIds — маркер ранящей версии плагина,
+и поля наблюдения элементов панели: filter, edit, dirty, sections_collapsed.
 """
 import json
 import os
@@ -32,7 +33,9 @@ from ui_state import UiBroker
 from harness_registry import HarnessRegistry
 
 # команды панели — тот же whitelist, что валидируется до put (design 2026-11-29)
-UI_CMDS = {'open', 'close', 'expand', 'collapse', 'select', 'close_file', 'full', 'reload'}
+UI_CMDS = {'open', 'close', 'expand', 'collapse', 'select', 'close_file', 'full',
+           'reload', 'tree_reload', 'filter', 'edit', 'content', 'save', 'revert',
+           'section'}
 _ui = UiBroker()
 
 ROOT = os.path.realpath(
