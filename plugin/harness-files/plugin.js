@@ -101,11 +101,6 @@ const CSS = `
   border-left:3px solid var(--hcolor);background:color-mix(in srgb,var(--hcolor) 12%,transparent)}
 .htv-hd:hover{background:color-mix(in srgb,var(--hcolor) 20%,transparent)}
 .htv-hn{font:600 12px/1.4 inherit;color:var(--hcolor);white-space:nowrap}
-.htv-hp{font:400 10.5px/1.4 inherit;color:var(--htv-mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-/* детерминированная подсказка: при наведении путь разворачивается целиком.
-   Нативный title зависит от паузы курсора и работает нестабильно — найден
-   пользователем 30.11.2026 (на одну строку подсказка всплывала, на другую нет) */
-.htv-hd:hover .htv-hp{white-space:normal;word-break:break-all}
 .htv-row{display:flex;align-items:center;gap:6px;padding:3px 10px;cursor:pointer;white-space:nowrap;border-radius:0}
 .htv-row:hover{background:var(--chrome-action-hover,rgba(128,128,128,.12))}
 .htv-row.sel{background:color-mix(in srgb,var(--htv-acc) 22%,transparent)}
@@ -800,9 +795,7 @@ function TreeApp({ open, setOpen }) {
                     onClick: () => { haptic('tap'); patchH(h.id, { collapsed: !h.collapsed }) },
                     children: [
                       jsx('span', { className: 'htv-arw' + (!h.collapsed ? ' op' : ''), children: '▶' }),
-                      jsx('span', { className: 'htv-hn', children: '🗂 ' + h.name }),
-                      h.builtin ? jsx('span', { className: 'htv-cnt', children: 'основной' }) : null,
-                      jsx('span', { className: 'htv-hp', children: h.path })
+                      jsx('span', { className: 'htv-hn', children: '🗂 ' + h.name })
                     ]
                   }),
                   h.collapsed ? null : (h.tree
