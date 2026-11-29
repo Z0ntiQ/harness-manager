@@ -191,7 +191,7 @@ function Node({ n, depth, open, setOpen, filter, sel, pick }) {
     return jsxs('div', {
       children: [
         jsxs('div', {
-          className: rowCls, style: pad,
+          className: rowCls, style: pad, 'data-htv': n.path,
           onMouseEnter: e => hoverOn(e.currentTarget, n), onMouseLeave: hoverOff,
           onClick: () => { haptic('tap'); setOpen(s => { const t = new Set(s); t.has(n.path) ? t.delete(n.path) : t.add(n.path); return t }) },
           children: [
@@ -206,7 +206,7 @@ function Node({ n, depth, open, setOpen, filter, sel, pick }) {
   }
   if (filter && !hit) return null
   return jsx('div', {
-    className: rowCls, style: pad,
+    className: rowCls, style: pad, 'data-htv': n.path,
     onMouseEnter: e => hoverOn(e.currentTarget, n), onMouseLeave: hoverOff,
     onClick: () => { haptic('tap'); pick(n) },
     children: jsxs('span', { className: 'htv-nm', children: ['📄 ', n.name] })
@@ -229,6 +229,64 @@ function TreeApp({ open, setOpen }) {
   const panelRef = useRef(null)
   const dragRef = useRef(null)
 
+  // ---- мост управления /api/ui (design 2026-11-29): внешние команды = клики ----
+  const treeRef = useRef(null), pendingSel = useRef(null)
+
+  const expandChain = (path, leaf = true) => setOpenDirs(s => {
+    const t = new Set(s); t.add('')
+    for (let i = path.indexOf('/'); i !== -1; i = path.indexOf('/', i + 1)) t.add(path.slice(0, i))
+    if (leaf) t.add(path)   // лист — только для папок; файл в openDirs не нужен
+    return t
+  })
+  const findNode = (n, path) => {
+    if (n.path === path) return n
+    for (const c of n.children || []) { const f = findNode(c, path); if (f) return f }
+    return null
+  }
+  const scrollToRow = path => setTimeout(() => {
+    const esc = window.CSS && CSS.escape ? CSS.escape(path) : path
+    const el = document.querySelector('[data-htv="' + esc + '"]')
+    if (el) el.scrollIntoView({ block: 'center' })
+  }, 150)
+  const doSelect = path => {
+    expandChain(path, false)
+    const t = treeRef.current
+    if (!t) { pendingSel.current = path; return }   // дождётся загрузки дерева
+    const n = findNode(t, path)
+    if (n && n.type !== 'dir') pick(n)
+    scrollToRow(path)
+  }
+  const applyCmd = c => {
+    if (c.cmd === 'open') setOpen(true)
+    else if (c.cmd === 'close') setOpen(false)
+    else if (c.cmd === 'expand' && c.path) expandChain(c.path)
+    else if (c.cmd === 'collapse' && c.path) setOpenDirs(s => { const t = new Set(s); t.delete(c.path); return t })
+    else if (c.cmd === 'select' && c.path) doSelect(c.path)
+    else if (c.cmd === 'close_file') { setView(null); setSel(null) }
+    else if (c.cmd === 'full') setFull(c.arg === 'on')
+  }
+  // поллер: 300 мс; сетевые ошибки тишины (сервер лёг — не спамим)
+  useEffect(() => {
+    let stop = false, busy = false
+    const tick = () => {
+      if (stop || busy) return
+      busy = true
+      apiGet(API + '/api/ui/next')
+        .then(c => { busy = false; if (!stop && c && c.cmd) applyCmd(c) })
+        .catch(() => { busy = false })
+    }
+    const iv = setInterval(tick, 300)
+    return () => { stop = true; clearInterval(iv) }
+  }, [])
+  // репортёр: debounce 200 мс после любого изменения состояния
+  useEffect(() => {
+    const t = setTimeout(() => apiGet(API + '/api/ui/state', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ open, full, openDirs: [...openDirs], selected: view && info ? info.path : null })
+    }).catch(() => {}), 200)
+    return () => clearTimeout(t)
+  }, [open, full, openDirs, sel, view, info])
+
   const load = () => {
     setErr(false)
     apiGet(API + '/api/tree?full=' + (full ? '1' : '0'))
@@ -246,8 +304,10 @@ function TreeApp({ open, setOpen }) {
         }
         const r = walk(root)
         setStats({ files: r.f })
+        treeRef.current = root
         setTree(root)
         setOpenDirs(new Set(['']))
+        if (pendingSel.current) { const p = pendingSel.current; pendingSel.current = null; doSelect(p) }
       })
       .catch(() => setErr(true))
   }

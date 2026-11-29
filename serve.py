@@ -2,10 +2,14 @@
 """serve.py — файл-дерево харнеса тестирования. Только stdlib.
 
 Маршруты:
-  GET  /            -> index.html
-  GET  /api/tree    -> JSON: дерево репозитория (шум excluded)
-  GET  /api/file    -> JSON: {path, content, editable, note}
-  POST /api/save    -> JSON {path, content} -> запись файла
+  GET  /              -> index.html
+  GET  /api/tree      -> JSON: дерево репозитория (шум excluded)
+  GET  /api/file      -> JSON: {path, content, editable, note}
+  POST /api/save      -> JSON {path, content} -> запись файла
+  POST /api/ui        -> JSON {cmd,path?,arg?} -> команда панели (whitelist)
+  GET  /api/ui/next   -> одна активная команда плагина или {}
+  POST /api/ui/state  -> репорт состояния панели
+  GET  /api/ui/state  -> последний репорт + reported_at
 Порт по умолчанию 8791. Корень дерева — путь аргументом (default harness-core).
 """
 import json
@@ -13,8 +17,15 @@ import os
 import sys
 import tempfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, unquote
+
+from ui_state import UiBroker
+
+# команды панели — тот же whitelist, что валидируется до put (design 2026-11-29)
+UI_CMDS = {'open', 'close', 'expand', 'collapse', 'select', 'close_file', 'full'}
+_ui = UiBroker()
 
 ROOT = os.path.realpath(
     sys.argv[1] if len(sys.argv) > 1
@@ -178,16 +189,58 @@ class H(BaseHTTPRequestHandler):
             res = read_file(p)
             res['path'] = rel
             self._json(200, res)
+        elif u.path == '/api/ui/next':
+            # одна активная команда; просроченная (TTL в UiBroker) гасится
+            self._json(200, _ui.take(time.monotonic()) or {})
+        elif u.path == '/api/ui/state':
+            self._json(200, _ui.get_state())
         else:
             self._json(404, {'error': 'no route'})
 
     def do_POST(self):
-        if urlparse(self.path).path != '/api/save':
+        path = urlparse(self.path).path
+        if path == '/api/ui':
+            self._post_ui_command()
+        elif path == '/api/ui/state':
+            self._post_ui_state()
+        elif path != '/api/save':
             self._json(404, {'error': 'no route'})
-            return
+        else:
+            self._post_save()
+
+    def _read_json_body(self):
+        n = int(self.headers.get('Content-Length', '0'))
+        return json.loads(self.rfile.read(n))
+
+    def _post_ui_command(self):
+        # очередь одной команды: валидация whitelist до put (design 2026-11-29)
         try:
-            n = int(self.headers.get('Content-Length', '0'))
-            payload = json.loads(self.rfile.read(n))
+            payload = self._read_json_body()
+        except (ValueError):
+            self._json(400, {'error': 'ожидается JSON'})
+            return
+        cmd = payload.get('cmd')
+        if cmd not in UI_CMDS:
+            self._json(400, {'error': 'unknown_cmd'})
+            return
+        _ui.put({'cmd': cmd, 'path': payload.get('path'), 'arg': payload.get('arg')})
+        self._json(200, {'accepted': True})
+
+    def _post_ui_state(self):
+        try:
+            payload = self._read_json_body()
+        except (ValueError):
+            self._json(400, {'error': 'ожидается JSON'})
+            return
+        if not isinstance(payload, dict):
+            self._json(400, {'error': 'ожидается JSON-объект'})
+            return
+        _ui.set_state(payload)
+        self._json(200, {'accepted': True})
+
+    def _post_save(self):
+        try:
+            payload = self._read_json_body()
             rel, content = payload['path'], payload['content']
         except (ValueError, KeyError):
             self._json(400, {'error': 'ожидается JSON {path, content}'})
