@@ -9,7 +9,7 @@
  * Данные: локальный сервер ~/MyAiWorkspace/harness-tree-viewer/serve.py :8791.
  */
 import { haptic, Tip } from '@hermes/plugin-sdk'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
 const ID = 'harness-files'
@@ -231,6 +231,25 @@ function TreeApp({ open, setOpen }) {
 
   // ---- мост управления /api/ui (design 2026-11-29): внешние команды = клики ----
   const treeRef = useRef(null), pendingSel = useRef(null)
+  // адаптивная ширина дерева: по самому длинному видимому имени, потолок 25 символов
+  const treeBoxRef = useRef(null)
+  const [treeW, setTreeW] = useState(null)
+  useLayoutEffect(() => {
+    const box = treeBoxRef.current
+    if (!box || !tree) return
+    const prev = box.style.width
+    box.style.width = 'max-content' // временный замер до отрисовки, без мерцания
+    let need = 0
+    for (const r of box.querySelectorAll('.htv-row')) need = Math.max(need, r.scrollWidth)
+    const probe = document.createElement('span')
+    probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre;font:inherit'
+    probe.textContent = '0'.repeat(25)
+    box.appendChild(probe)
+    const cap = probe.offsetWidth + 120 // 25 символов + отступы, стрелка, счётчик
+    probe.remove()
+    box.style.width = prev
+    if (need) setTreeW(Math.max(200, Math.min(need + 12, cap)))
+  }, [tree, openDirs, filter, full])
   // поллер живёт в замыкании первого рендера — свежие sel/view читаем только через ref
   const selRef = useRef(null), viewRef = useRef(null)
   useEffect(() => { selRef.current = sel; viewRef.current = view }, [sel, view])
@@ -319,10 +338,10 @@ function TreeApp({ open, setOpen }) {
     const t = setTimeout(() => apiGet(API + '/api/ui/state', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ open, full, openDirs: [...openDirs], selected: view && info ? info.path : null,
-                             objects: objectStates() })
+                             tree_w: treeW, objects: objectStates() })
     }).catch(() => {}), 200)
     return () => clearTimeout(t)
-  }, [open, full, openDirs, sel, view, info])
+  }, [open, full, openDirs, sel, view, info, treeW])
 
   const load = () => {
     setErr(false)
@@ -467,7 +486,7 @@ function TreeApp({ open, setOpen }) {
                 children: 'Скопировать команду' })
             ] }) })
           : jsxs('div', { style: { display: 'contents' }, children: [
-              jsx('div', { className: 'htv-tree', children: tree ? jsx(Node, {
+              jsx('div', { className: 'htv-tree', ref: treeBoxRef, style: treeW ? { width: treeW + 'px' } : undefined, children: tree ? jsx(Node, {
                 n: tree, depth: 0, open: openDirs, setOpen: setOpenDirs, filter: f, sel, pick
               }) : jsx('div', { className: 'htv-empty', style: { padding: 10 }, children: '…' }) }),
               view
