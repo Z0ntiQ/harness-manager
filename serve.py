@@ -33,11 +33,13 @@ from urllib.parse import urlparse, parse_qs, unquote
 
 from ui_state import UiBroker
 from harness_registry import HarnessRegistry
+from exclude_store import ExcludeStore, norm_rel
 
 # команды панели — тот же whitelist, что валидируется до put (design 2026-11-29)
 UI_CMDS = {'open', 'close', 'expand', 'collapse', 'select', 'close_file', 'full',
            'reload', 'tree_reload', 'filter', 'edit', 'content', 'save', 'revert',
            'section', 'add_harness', 'add_close', 'add_path', 'add_up', 'add_submit',
+           'hide', 'unhide', 'hide_show', 'hide_hide', 'unhide_all',
            'pos', 'size', 'treew',
            'mark', 'unmark_all', 'del', 'del_yes', 'del_no'}
 _ui = UiBroker()
@@ -65,6 +67,8 @@ def _to_trash(p):
 _harnesses = HarnessRegistry(
     os.path.join(HERE, 'harnesses.json'), ROOT,
     default_name='hermes' if ROOT == HERMES_HOME else None)
+# Пользовательские исключения дерева (убрать из списка, не удаляя с диска).
+_excludes = ExcludeStore(os.path.join(HERE, 'excludes.json'))
 
 EXCLUDE_DIRS = {'.git', '.venv', 'vendor', '__pycache__', '.pytest_cache',
                 '.ruff_cache', '.data', '.mypy_cache', 'graphify-out',
@@ -167,8 +171,12 @@ def _mtime(p):
 
 
 def build_tree(abs_dir, rel='', full=False, excl=None, cdirs=None,
-               cpaths=None):
+               cpaths=None, user_excl=None):
     excl = EXCLUDE_DIRS if excl is None else excl
+    # Пользовательские исключения: точное совпадение относительного пути
+    # убирает объект целиком — папка со всем поддеревом не обходится вовсе
+    # (запрос пользователя 30.11.2026).
+    user_excl = set() if user_excl is None else user_excl
     entries = []
     try:
         # Порядок как в UI: без учёта регистра, затем точный (29.11.2026).
@@ -181,11 +189,14 @@ def build_tree(abs_dir, rel='', full=False, excl=None, cdirs=None,
             continue
         full_path = os.path.join(abs_dir, name)
         r = f'{rel}/{name}' if rel else name
+        if r in user_excl:
+            continue
         if os.path.isdir(full_path):
             # Кэш-папки — вне дерева в любом режиме (29.11.2026).
             if name in excl:
                 continue
-            children = build_tree(full_path, r, full, excl, cdirs, cpaths)
+            children = build_tree(full_path, r, full, excl, cdirs, cpaths,
+                                  user_excl=user_excl)
             if not children:  # пустая после фильтрации ветвь не нужна
                 continue
             # «Последнее изменение» папки — самый свежий mtime поддерева,
@@ -269,10 +280,12 @@ class H(BaseHTTPRequestHandler):
                 self._json(404, {'error': 'харнес не найден'})
                 return
             excl, cdirs, cpaths = tree_policy(root)
+            hid = qs.get('h', ['default'])[0]
             self._json(200, {'root': os.path.basename(root),
                              'children': build_tree(root, full=full,
                                                     excl=excl, cdirs=cdirs,
-                                                    cpaths=cpaths)})
+                                                    cpaths=cpaths,
+                                                    user_excl=_excludes.get(hid))})
         elif u.path == '/api/harnesses':
             self._json(200, {'harnesses': _harnesses.list()})
         elif u.path == '/api/fsdirs':
@@ -298,7 +311,15 @@ class H(BaseHTTPRequestHandler):
             # одна активная команда; просроченная (TTL в UiBroker) гасится
             self._json(200, _ui.take(time.monotonic()) or {})
         elif u.path == '/api/ui/state':
-            self._json(200, _ui.get_state())
+            st = _ui.get_state()
+            # исключения — серверная правда, не репорт панели (тестируем по API);
+            # до первого репорта состояния стейта нет — отдаём хотя бы исключения
+            st = dict(st or {}, excludes=_excludes.get())
+            self._json(200, st)
+        elif u.path == '/api/excludes':
+            qs = parse_qs(u.query)
+            h = qs.get('h', [''])[0]
+            self._json(200, {'h': h, 'paths': _excludes.get(h or None)})
         else:
             self._json(404, {'error': 'no route'})
 
@@ -312,6 +333,8 @@ class H(BaseHTTPRequestHandler):
             self._post_harness_add()
         elif path == '/api/harnesses/remove':
             self._post_harness_remove()
+        elif path.startswith('/api/excludes/'):
+            self._post_excludes(path.rsplit('/', 1)[-1])
         elif path == '/api/delete':
             self._post_delete()
         elif path != '/api/save':
@@ -418,6 +441,39 @@ class H(BaseHTTPRequestHandler):
             self._json(400, {'error': err})
             return
         self._json(200, {'ok': True})
+
+    def _post_excludes(self, action):
+        """Убрать/вернуть объект из списка дерева: add|remove|clear.
+        Тело {h, path}; path — относительный от корня харнеса, как в /api/tree.
+        На диске ничего не меняется (запрос пользователя 30.11.2026)."""
+        try:
+            payload = self._read_json_body()
+        except ValueError:
+            self._json(400, {'error': 'ожидается JSON'})
+            return
+        h = str(payload.get('h', 'default'))
+        if _harnesses.root_for(h) is None:
+            self._json(400, {'error': f'харнес не найден: {h}'})
+            return
+        if action == 'clear':
+            ok, err = _excludes.clear(h)
+            self._json(200 if ok else 400,
+                       {'ok': True} if ok else {'error': err})
+            return
+        rel = norm_rel(payload.get('path', ''))
+        raw = str(payload.get('path', ''))
+        if not rel or rel.split('/')[0] == '..' or raw.startswith('/'):
+            self._json(400, {'error': 'нужен относительный путь внутри харнеса'})
+            return
+        if action == 'add':
+            ok, err = _excludes.add(h, rel)
+        elif action == 'remove':
+            ok, err = _excludes.remove(h, rel)
+        else:
+            self._json(404, {'error': 'no route'})
+            return
+        self._json(200 if ok else 400,
+                   {'ok': True} if ok else {'error': err})
 
     def _post_delete(self):
         # удаление = перенос в корзину (правило пользователя 30.11.2026:

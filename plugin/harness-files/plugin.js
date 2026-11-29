@@ -104,6 +104,11 @@ const CSS = `
 .htv-row{display:flex;align-items:center;gap:6px;padding:3px 10px;cursor:pointer;white-space:nowrap;border-radius:0}
 .htv-row:hover{background:var(--chrome-action-hover,rgba(128,128,128,.12))}
 .htv-row.sel{background:color-mix(in srgb,var(--htv-acc) 22%,transparent)}
+/* ✕ «убрать из списка» — доступен всегда, виден при наведении на строку */
+.htv-x{margin-left:auto;opacity:0;cursor:pointer;font-size:11px;padding:0 6px;
+  color:var(--muted-foreground);flex:none}
+.htv-row:hover .htv-x{opacity:.75}
+.htv-x:hover{color:var(--htv-err);opacity:1}
 /* Рамка-луч вокруг недавних папок: яркость гаснет вместе со свежестью (--htv-beam-o). */
 @property --htv-beam-a{syntax:'<angle>';initial-value:0deg;inherits:false}
 .htv-row.dir.recent{position:relative}
@@ -201,7 +206,7 @@ const plural = (n, one, few, many) => {
   return n + ' ' + (m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? few : many)
 }
 // ---- дерево (ключи узлов — hid/path) ----
-function Node({ n, depth, open, setOpen, filter, sel, pick, markOn, markedSet, toggleMark }) {
+function Node({ n, depth, open, setOpen, filter, sel, pick, markOn, markedSet, toggleMark, hideNode }) {
   const key = n.hid + '/' + n.path
   const hit = filter && n.name.toLowerCase().includes(filter)
   // градиент свежести (правило пользователя 30.11.2026): 0 мин -> жёлто-зелёное свечение,
@@ -222,7 +227,7 @@ function Node({ n, depth, open, setOpen, filter, sel, pick, markOn, markedSet, t
     // kids уже отсортированы сервером (папки первыми, имена по алфавиту).
     const kids = (n.children || [])
       .map(c => jsx(Node, { n: c, depth: depth + 1, open, setOpen, filter, sel, pick,
-        markOn, markedSet, toggleMark }, c.hid + '/' + c.path))
+        markOn, markedSet, toggleMark, hideNode }, c.hid + '/' + c.path))
     if (filter && !hit && kids.length === 0) return null
     const show = filter || op
     return jsxs('div', {
@@ -236,7 +241,11 @@ function Node({ n, depth, open, setOpen, filter, sel, pick, markOn, markedSet, t
             jsx('span', { className: 'htv-cnt', children: plural(n.files || 0, 'файл', 'файла', 'файлов') }),
             markOn ? jsx('input', { type: 'checkbox', className: 'htv-mark', checked: markedSet.has(key),
               title: 'пометить на удаление', onClick: e => e.stopPropagation(),
-              onChange: () => toggleMark(key) }) : null
+              onChange: () => toggleMark(key) }) : null,
+            // убрать из списка целиком (папка — с поддеревом), без чекбокса
+            // редактирования; с диска не удаляется (запрос пользователя 30.11.2026)
+            hideNode ? jsx('span', { className: 'htv-x', title: 'убрать из списка',
+              onClick: e => { e.stopPropagation(); hideNode(n) }, children: '✕' }) : null
           ]
         }),
         show ? jsx('div', { children: kids }) : null
@@ -251,7 +260,9 @@ function Node({ n, depth, open, setOpen, filter, sel, pick, markOn, markedSet, t
       jsx('span', { className: 'htv-nm', style: nmStyle, children: ['📄 ', n.name] }),
       markOn ? jsx('input', { type: 'checkbox', className: 'htv-mark', checked: markedSet.has(key),
         title: 'пометить на удаление', onClick: e => e.stopPropagation(),
-        onChange: () => toggleMark(key) }) : null
+        onChange: () => toggleMark(key) }) : null,
+      hideNode ? jsx('span', { className: 'htv-x', title: 'убрать из списка',
+        onClick: e => { e.stopPropagation(); hideNode(n) }, children: '✕' }) : null
     ]
   })
 }
@@ -274,6 +285,8 @@ function TreeApp({ open, setOpen }) {
   const [marked, setMarked] = useState(new Set())   // пометка на удаление, ключ 'hid/path'
   const [delOpen, setDelOpen] = useState(false)     // своя модалка подтверждения (не системная)
   const [delErr, setDelErr] = useState('')
+  const [excluded, setExcluded] = useState({})      // {hid: [rel/путь]} — убрано из списка (30.11.2026)
+  const [hiddenOpen, setHiddenOpen] = useState(false) // режим «убранное» со списком возврата
   const [err, setErr] = useState(false)
   const errSinceRef = useRef(0)                     // когда сервер перестал отвечать (0 = отвечает)
   const [startFail, setStartFail] = useState(false) // openExternal не смог — показать команду
@@ -463,6 +476,18 @@ function TreeApp({ open, setOpen }) {
     else if (c.cmd === 'del') { if (marked.size) { setDelErr(''); setDelOpen(true) } }
     else if (c.cmd === 'del_yes') doDelete()
     else if (c.cmd === 'del_no') { setDelOpen(false); setDelErr('') }
+    else if ((c.cmd === 'hide' || c.cmd === 'unhide') && c.path) {
+      // arg/path — ключ дерева 'hid/rel/путь'; hid = до первого '/'
+      const key = toKey(c.path)
+      const i = key.indexOf('/')
+      if (i > 0) {
+        const hid = key.slice(0, i), rel = key.slice(i + 1)
+        c.cmd === 'hide' ? hideNode({ hid, path: rel }) : unhide(hid, rel)
+      }
+    }
+    else if (c.cmd === 'hide_show') setHiddenOpen(true)
+    else if (c.cmd === 'hide_hide') setHiddenOpen(false)
+    else if (c.cmd === 'unhide_all') unhideAll()
   }
   // полллер держит applyCmd первой отрисовки — зовём через ref, иначе
   // save/view в новых командах читают устаревшее замыкание
@@ -541,6 +566,7 @@ function TreeApp({ open, setOpen }) {
         dirty: !!(view && view.content !== view.orig),
         sections_collapsed: (hRef.current || []).filter(x => x.collapsed).map(x => x.id),
         add_open: adding, add_path: addPath, add_err: addErr,
+        hidden_open: hiddenOpen,
         marked: [...marked].map(bare), del_open: delOpen, del_err: delErr,
         server_err: err, pos: pos, size: size,
         tree_w: treeW, recent: recentList(), objects: objectStates() })
@@ -568,6 +594,8 @@ function TreeApp({ open, setOpen }) {
         setErr(false)
         errSinceRef.current = 0
         setStats({ harnesses: base.length, files: 0 })
+        // список убранного — серверная правда, берём вместе с деревом
+        apiGet(API + '/api/excludes').then(d => setExcluded(d.paths || {})).catch(() => {})
         hs.forEach(h => {
           apiGet(API + '/api/tree?full=' + (full ? '1' : '0') + '&h=' + encodeURIComponent(h.id))
             .then(t => {
@@ -653,6 +681,43 @@ function TreeApp({ open, setOpen }) {
     }, 400)
     return () => clearTimeout(t)
   }, [filter, adding])
+  // ---- убрать/вернуть объект из списка (без удаления с диска, 30.11.2026) ----
+  const postExcl = (action, body) =>
+    apiGet(API + '/api/excludes/' + action, { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  const hideNode = (n) => {
+    if (!n || !n.path) return
+    postExcl('add', { h: n.hid, path: n.path }).then(() => load()).catch(() => {})
+  }
+  const unhide = (hid, path) => {
+    postExcl('remove', { h: hid, path }).then(() => load()).catch(() => {})
+  }
+  const unhideAll = () => {
+    Object.keys(excluded || {}).forEach(hid => postExcl('clear', { h: hid }))
+    setHiddenOpen(false)
+    setTimeout(load, 150)
+  }
+  const hiddenCount = Object.values(excluded || {}).reduce((s, v) => s + (v ? v.length : 0), 0)
+  const hiddenRows = () => {
+    const names = {}
+    for (const x of H) names[x.id] = x.name
+    const rows = [jsxs('div', { className: 'htv-addrow', children: [
+      jsx('button', { className: 'htv-btn', type: 'button', onClick: unhideAll, children: '↩ вернуть все' }),
+      jsx('button', { className: 'htv-btn ghost', type: 'button', onClick: () => setHiddenOpen(false), children: '✕ к дереву' })
+    ] }, 'hidden-bar')]
+    for (const hid of Object.keys(excluded || {})) {
+      for (const p of (excluded[hid] || [])) {
+        rows.push(jsxs('div', { className: 'htv-row', style: { paddingLeft: '10px' }, children: [
+          jsx('span', { children: '👁 ' + p }),
+          jsx('span', { className: 'htv-cnt', children: names[hid] || hid }),
+          jsx('button', { className: 'htv-btn ghost', type: 'button',
+            style: { marginLeft: 'auto' }, onClick: () => unhide(hid, p), children: '↩ вернуть' })
+        ] }, hid + '/' + p))
+      }
+    }
+    if (rows.length === 1) rows.push(jsx('div', { className: 'htv-ph', children: 'нет убранного' }, 'nohidden'))
+    return rows
+  }
   const openBrowse = () => { setAddErr(''); setAdding(true); browseCd(null) }
   const browseUp = () => { if (addParent) browseCd(addParent) }
   const addCancel = () => { setAdding(false); setAddPath(''); setAddErr(''); setAddDirs([]); setAddParent(null) }
@@ -775,6 +840,9 @@ function TreeApp({ open, setOpen }) {
           jsx('input', { type: 'checkbox', checked: full, onChange: e => setFull(e.target.checked) }),
           'всё дерево'
         ] }),
+        hiddenCount ? jsx('button', { className: 'htv-btn ghost', type: 'button',
+          title: 'Убрано из списка: ' + hiddenCount + ' — показать и вернуть',
+          onClick: () => setHiddenOpen(true), children: '👁 ' + hiddenCount }) : null,
         jsx('button', { className: 'htv-btn neon', type: 'button', title: 'Добавить харнес — указать путь к папке',
           onClick: openBrowse, children: '+H' }),
         jsx('button', { className: 'htv-btn ghost', type: 'button', title: 'Свернуть в хедер',
@@ -807,7 +875,8 @@ function TreeApp({ open, setOpen }) {
                 ] }))
           : jsxs('div', { style: { display: 'contents' }, children: [
               jsx('div', { className: 'htv-tree', ref: treeBoxRef, style: treeW ? { width: treeW + 'px' } : undefined,
-                children: adding ? (addDirs || []).map(d => {
+                children: hiddenOpen ? hiddenRows()
+                  : adding ? (addDirs || []).map(d => {
                     if (!d.path) return jsx('div', { className: 'htv-ph',
                         style: { paddingLeft: '10px' }, children: d.name }, 'trunc')
                     // клик по файлу — перейти в его папку; по папке — войти
@@ -838,7 +907,7 @@ function TreeApp({ open, setOpen }) {
                     ? jsx('div', { children: (h.tree.children || []).map(c => jsx(Node, {
                         n: c, depth: 0, open: h.open,
                         setOpen: upd => patchH(h.id, x => ({ open: upd(x.open) })), filter: f, sel, pick,
-                        markOn: !!(view && view.edit), markedSet: marked, toggleMark
+                        markOn: !!(view && view.edit), markedSet: marked, toggleMark, hideNode
                       }, c.hid + '/' + c.path)) }, h.id)
                     : jsx('div', { className: 'htv-empty', style: { padding: 10 }, children: 'нет доступа к папке' }))
                 ] }, h.id))
