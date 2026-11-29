@@ -3,17 +3,24 @@
 
 Маршруты:
   GET  /              -> index.html
-  GET  /api/tree      -> JSON: дерево репозитория (шум excluded)
-  GET  /api/file      -> JSON: {path, content, editable, note}
-  POST /api/save      -> JSON {path, content} -> запись файла
+  GET  /api/tree      -> JSON: дерево репозитория (шум excluded); ?h=<id> — корень харнеса
+  GET  /api/file      -> JSON: {path, content, editable, note}; ?h=<id> — корень харнеса
+  POST /api/save      -> JSON {path, content, h?} -> запись файла
+  GET  /api/harnesses -> JSON: список харнесов (default первый)
+  POST /api/harnesses/add    -> {path} или {pick:true} (диалог macOS) -> добавить корень
+  POST /api/harnesses/remove -> {id} -> убрать корень (default не удаляем)
   POST /api/ui        -> JSON {cmd,path?,arg?} -> команда панели (whitelist)
   GET  /api/ui/next   -> одна активная команда плагина или {}
   POST /api/ui/state  -> репорт состояния панели
   GET  /api/ui/state  -> последний репорт + reported_at
 Порт по умолчанию 8791. Корень дерева — путь аргументом (default harness-core).
+Команды /api/ui адресуют default-харнес (путь относительный; явный "<id>/"
+префикс выбирает добавленный корень). Пути в репорте /api/ui/state — все с
+префиксом "<id>/"; репорт содержит harnessIds — маркер ранящей версии плагина.
 """
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -22,6 +29,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs, unquote
 
 from ui_state import UiBroker
+from harness_registry import HarnessRegistry
 
 # команды панели — тот же whitelist, что валидируется до put (design 2026-11-29)
 UI_CMDS = {'open', 'close', 'expand', 'collapse', 'select', 'close_file', 'full', 'reload'}
@@ -32,6 +40,8 @@ ROOT = os.path.realpath(
     else os.path.expanduser('~/MyAiWorkspace/harness-core'))
 PORT = int(os.environ.get('HTV_PORT', '8791'))
 HERE = os.path.dirname(os.path.abspath(__file__))
+# Реестр дополнительных харнесов: файл рядом с сервером, default = ROOT.
+_harnesses = HarnessRegistry(os.path.join(HERE, 'harnesses.json'), ROOT)
 
 EXCLUDE_DIRS = {'.git', '.venv', 'vendor', '__pycache__', '.pytest_cache',
                 '.ruff_cache', '.data', '.mypy_cache', 'graphify-out',
@@ -59,12 +69,30 @@ def in_content_area(rel):
 _lock = threading.Lock()
 
 
-def safe_path(rel):
-    """Относительный путь репозитория -> абсолютный, строго внутри ROOT."""
-    p = os.path.realpath(os.path.join(ROOT, rel))
-    if p != ROOT and not p.startswith(ROOT + os.sep):
+def safe_path(rel, root=None):
+    """Относительный путь репозитория -> абсолютный, строго внутри корня харнеса."""
+    root = root or ROOT
+    p = os.path.realpath(os.path.join(root, rel))
+    if p != root and not p.startswith(root + os.sep):
         return None
     return p
+
+
+def pick_folder():
+    """Нативный диалог macOS «выбор папки». -> путь с '/' | None (отмена).
+
+    Вызывается только из HTTP-обработчика (ThreadingHTTPServer — поток на запрос,
+    диалог не блокирует остальные маршруты). Тесты подменяют эту функцию."""
+    try:
+        r = subprocess.run(
+            ['osascript', '-e',
+             'POSIX path of (choose folder with prompt "Папка харнеса")'],
+            capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode != 0:
+        return None  # отмена (-128) или нет osascript
+    return r.stdout.strip() or None
 
 
 
@@ -166,12 +194,24 @@ class H(BaseHTTPRequestHandler):
             with open(os.path.join(HERE, 'index.html'), 'rb') as f:
                 self._send(200, f.read(), 'text/html; charset=utf-8')
         elif u.path == '/api/tree':
-            full = parse_qs(u.query).get('full', [''])[0] in ('1', 'true')
-            self._json(200, {'root': os.path.basename(ROOT),
-                             'children': build_tree(ROOT, full=full)})
+            qs = parse_qs(u.query)
+            full = qs.get('full', [''])[0] in ('1', 'true')
+            root = _harnesses.root_for(qs.get('h', ['default'])[0])
+            if root is None:
+                self._json(404, {'error': 'харнес не найден'})
+                return
+            self._json(200, {'root': os.path.basename(root),
+                             'children': build_tree(root, full=full)})
+        elif u.path == '/api/harnesses':
+            self._json(200, {'harnesses': _harnesses.list()})
         elif u.path == '/api/file':
-            rel = parse_qs(u.query).get('path', [''])[0]
-            p = safe_path(rel)
+            qs = parse_qs(u.query)
+            rel = qs.get('path', [''])[0]
+            root = _harnesses.root_for(qs.get('h', ['default'])[0])
+            if root is None:
+                self._json(404, {'error': 'харнес не найден'})
+                return
+            p = safe_path(rel, root)
             if not p or not os.path.isfile(p):
                 self._json(404, {'error': 'путь вне дерева или файл не найден'})
                 return
@@ -192,10 +232,47 @@ class H(BaseHTTPRequestHandler):
             self._post_ui_command()
         elif path == '/api/ui/state':
             self._post_ui_state()
+        elif path == '/api/harnesses/add':
+            self._post_harness_add()
+        elif path == '/api/harnesses/remove':
+            self._post_harness_remove()
         elif path != '/api/save':
             self._json(404, {'error': 'no route'})
         else:
             self._post_save()
+
+    def _post_harness_add(self):
+        try:
+            payload = self._read_json_body()
+        except ValueError:
+            self._json(400, {'error': 'ожидается JSON'})
+            return
+        if payload.get('pick'):
+            picked = pick_folder()
+            if picked is None:
+                self._json(200, {'cancelled': True})
+                return
+            path = picked
+        else:
+            path = payload.get('path', '')
+        entry, err = _harnesses.add(path)
+        if entry is None:
+            code = 409 if err and 'уже' in err else 400
+            self._json(code, {'error': err})
+            return
+        self._json(200, {'harness': entry})
+
+    def _post_harness_remove(self):
+        try:
+            payload = self._read_json_body()
+        except ValueError:
+            self._json(400, {'error': 'ожидается JSON'})
+            return
+        ok, err = _harnesses.remove(payload.get('id', ''))
+        if not ok:
+            self._json(400, {'error': err})
+            return
+        self._json(200, {'ok': True})
 
     def _read_json_body(self):
         n = int(self.headers.get('Content-Length', '0'))
@@ -234,7 +311,11 @@ class H(BaseHTTPRequestHandler):
         except (ValueError, KeyError):
             self._json(400, {'error': 'ожидается JSON {path, content}'})
             return
-        p = safe_path(rel)
+        root = _harnesses.root_for(payload.get('h') or 'default')
+        if root is None:
+            self._json(404, {'error': 'харнес не найден'})
+            return
+        p = safe_path(rel, root)
         if not p or not os.path.isfile(p):
             self._json(404, {'error': 'путь вне дерева или файл не найден'})
             return
