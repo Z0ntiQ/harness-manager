@@ -469,11 +469,21 @@ class H(BaseHTTPRequestHandler):
             self._json(200 if ok else 400,
                        {'ok': True} if ok else {'error': err})
             return
-        rel = norm_rel(payload.get('path', ''))
         raw = str(payload.get('path', ''))
-        if rel.split('/')[0] == '..' or raw.startswith('/'):
+        # UI шлёт path узла — абсолютный; принимаем и его, переводя в
+        # относительный к корню харнеса (найдено пользователем 30.11.2026:
+        # ✕ в панели молча получал 400 и ничего не убирало)
+        if raw.startswith('/'):
+            inside = os.path.relpath(os.path.realpath(os.path.expanduser(raw)),
+                                     _harnesses.root_for(h))
+            if inside.split(os.sep)[0] == '..':
+                self._json(400, {'error': 'путь вне папки харнеса'})
+                return
+            raw = inside
+        rel = norm_rel(raw)
+        if rel.split('/')[0] == '..':
             # rel == '.' — весь харнес (корень), это допустимо
-            self._json(400, {'error': 'нужен относительный путь внутри харнеса'})
+            self._json(400, {'error': 'нужен путь внутри харнеса'})
             return
         if action == 'add':
             ok, err = _excludes.add(h, rel)

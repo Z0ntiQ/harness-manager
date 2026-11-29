@@ -113,8 +113,30 @@ class TestExcludes(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue({'gone', 'keep'} <= self._tree_names())
 
+    def test_absolute_path_inside_root(self):
+        # UI шлёт абсолютный path узла — сервер переводит в относительный
+        # (найдено пользователем 30.11.2026: ✕ в панели ничего не убирал)
+        status, _ = self._req('POST', '/api/excludes/add',
+                              {'h': 'default', 'path': os.path.join(self.root, 'gone')})
+        self.assertEqual(status, 200)
+        self.assertNotIn('gone', self._tree_names())
+        _, body = self._req('GET', '/api/ui/state')
+        self.assertEqual(body['excludes'], {'default': ['gone']})
+        status, _ = self._req('POST', '/api/excludes/remove',
+                              {'h': 'default', 'path': os.path.join(self.root, 'gone')})
+        self.assertEqual(status, 200)
+        self.assertIn('gone', self._tree_names())
+
+    def test_absolute_root_path_excludes_whole_harness(self):
+        status, _ = self._req('POST', '/api/excludes/add',
+                              {'h': 'default', 'path': self.root})
+        self.assertEqual(status, 200)
+        _, body = self._req('GET', '/api/tree')
+        self.assertEqual(body['children'], [])
+        self._req('POST', '/api/excludes/clear', {'h': 'default'})
+
     def test_bad_paths_rejected(self):
-        for bad in ('..', '../x', '/abs'):
+        for bad in ('..', '../x', '/etc/hosts'):
             status, body = self._req('POST', '/api/excludes/add', {'h': 'default', 'path': bad})
             self.assertEqual(status, 400, bad)
         status, _ = self._req('POST', '/api/excludes/add', {'h': 'nosuch', 'path': 'gone'})
