@@ -151,6 +151,11 @@ let tipTimer = null, tipEl = null
 const fmtDate = m => new Date(m * 1000).toLocaleString('ru-RU',
   { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 const isRecent = n => n.mtime && Date.now() / 1000 - n.mtime < RECENT_S
+/* Русская форма множественного числа: 1 файл, 2 файла, 5 файлов (29.11.2026). */
+const plural = (n, one, few, many) => {
+  const m10 = n % 10, m100 = n % 100
+  return n + ' ' + (m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? few : many)
+}
 function hoverOn(el, n) {
   hoverOff()
   tipTimer = setTimeout(() => {
@@ -192,7 +197,7 @@ function Node({ n, depth, open, setOpen, filter, sel, pick }) {
           children: [
             jsx('span', { className: 'htv-arw' + (show && !filter ? ' op' : ''), children: '▶' }),
             jsx('span', { className: 'htv-nm dir', children: '📁 ' + n.name }),
-            jsx('span', { className: 'htv-cnt', children: (n.dirs || 0) + ' папок · ' + (n.files || 0) + ' файлов' })
+            jsx('span', { className: 'htv-cnt', children: plural(n.files || 0, 'файл', 'файла', 'файлов') })
           ]
         }),
         show ? jsx('div', { children: kids }) : null
@@ -236,11 +241,11 @@ function TreeApp({ open, setOpen }) {
             if (c.type === 'dir') { const r = walk(c); d += r.d + 1; f += r.f }
             else { c.size = Number(c.size) || 0; f += 1 }
           }
-          n.dirs = d; n.files = f
+          n.files = f
           return { d, f }
         }
         const r = walk(root)
-        setStats({ dirs: r.d, files: r.f })
+        setStats({ files: r.f })
         setTree(root)
         setOpenDirs(new Set(['']))
       })
@@ -341,7 +346,7 @@ function TreeApp({ open, setOpen }) {
       // строка панели — перетаскивание за неё
       jsxs('div', { className: 'htv-bar', onPointerDown: startDrag, children: [
         jsx('span', { className: 'htv-title', children: '🗂 Харнес · файлы' }),
-        tree && stats ? jsx('span', { className: 'htv-stat', children: ' ' + stats.dirs + ' папок · ' + stats.files + ' файлов' }) : null,
+        tree && stats ? jsx('span', { className: 'htv-stat', children: ' ' + plural(stats.files, 'файл', 'файла', 'файлов') }) : null,
         err ? jsx('span', { className: 'htv-stat', children: ' · сервер недоступен' }) : null,
         jsx('span', { className: 'htv-spacer' }),
         jsx('input', { className: 'htv-search', placeholder: 'фильтр по имени…', value: filter,

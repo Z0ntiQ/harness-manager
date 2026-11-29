@@ -202,6 +202,11 @@ function esc(s){return s.replace(/[&<>]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;
 let tipTimer = null;
 const fmtDate = m => new Date(m * 1000).toLocaleString('ru-RU',
   {day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit'});
+// Русская форма множественного числа: 1 файл, 2 файла, 5 файлов (29.11.2026).
+const plural = (n, one, few, many) => {
+  const m10 = n % 10, m100 = n % 100;
+  return n + ' ' + (m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? few : many);
+};
 function tipLabel(node){
   // «обновлён» если файл/папку правили после создания; иначе «создан» (29.11.2026).
   const created = !node.btime || node.mtime - node.btime <= 60
@@ -278,10 +283,10 @@ async function loadTree(){
   const data = await r.json();
   $('rootName').textContent = data.root;
   const tree = $('tree'); tree.innerHTML = '';
-  let files = 0, dirs = 0;
-  const count = n => { n.type === 'dir' ? dirs++ : files++; (n.children||[]).forEach(count); };
+  let files = 0;
+  const count = n => { n.type !== 'dir' && files++; (n.children||[]).forEach(count); };
   data.children.forEach(count);
-  $('stat').textContent = dirs + ' папок · ' + files + ' файлов';
+  $('stat').textContent = plural(files, 'файл', 'файла', 'файлов');
   data.children.forEach(c => renderNode(c, tree));
 }
 
