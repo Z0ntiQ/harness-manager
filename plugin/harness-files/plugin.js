@@ -38,10 +38,15 @@ const CSS = `
 /* позиция по умолчанию — по центру; во время перетаскивания comes inline left/top */
 .htv-panel{position:fixed;left:50%;transform:translateX(-50%);top:44px;z-index:1200;
   max-width:calc(100vw - 24px);min-width:480px;min-height:300px;resize:both;
-  display:flex;flex-direction:column;border:1px solid var(--htv-line);border-radius:12px;
-  background:var(--htv-bg);color:var(--htv-fg);box-shadow:0 18px 48px rgba(0,0,0,.45);overflow:hidden}
+  display:flex;flex-direction:column;border:1px solid var(--htv-acc);border-radius:12px;
+  background:var(--htv-bg);color:var(--htv-fg);overflow:hidden;
+  box-shadow:0 18px 48px rgba(0,0,0,.45),0 0 22px color-mix(in srgb,var(--htv-acc) 22%,transparent)}
 .htv-bar{display:flex;align-items:center;gap:10px;padding:0 12px;height:38px;flex:none;
-  border-bottom:1px solid var(--htv-line);cursor:grab;user-select:none}
+  border-bottom:1px solid color-mix(in srgb,var(--htv-acc) 45%,var(--htv-line));cursor:grab;user-select:none;
+  background:linear-gradient(90deg,
+    color-mix(in srgb,var(--htv-acc) 26%,transparent) 0%,
+    color-mix(in srgb,var(--htv-acc) 12%,transparent) 45%,
+    color-mix(in srgb,var(--htv-acc) 4%,transparent) 100%)}
 .htv-bar:active{cursor:grabbing}
 .htv-title{font:600 13px/1 inherit}
 .htv-stat{font:400 11px/1 inherit;color:var(--htv-mut)}
