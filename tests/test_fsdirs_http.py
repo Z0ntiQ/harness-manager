@@ -74,5 +74,72 @@ class TestFsDirs(unittest.TestCase):
         self.assertEqual(body['path'], os.path.realpath(os.path.expanduser('~')))
 
 
+class TestFsSearch(unittest.TestCase):
+    """Строгий поиск объекта по полному имени вглубь (30.11.2026)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root = tempfile.mkdtemp(prefix='htv-fssearch-')
+        deep = os.path.join(cls.root, 'deep', 'sub')
+        os.makedirs(deep)
+        os.makedirs(os.path.join(deep, 'target-dir'))
+        os.makedirs(os.path.join(cls.root, 'Deep', 'TARGET'))  # регистр не важен
+        os.makedirs(os.path.join(cls.root, '.hidden', 'hidden-target'))
+        open(os.path.join(deep, 'target-file.txt'), 'w').write('x')
+        open(os.path.join(cls.root, 'target-dir.txt'), 'w').write('x')  # частичное не то
+        cls.server = _make_server()
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+        cls.port = cls.server.server_address[1]
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        import shutil
+        shutil.rmtree(cls.root, ignore_errors=True)
+
+    def _get(self, path):
+        if '?' in path:
+            base, q = path.split('?', 1)
+            path = base + '?' + urllib.parse.quote(q, safe='=&')
+        conn = HTTPConnection('127.0.0.1', self.port, timeout=10)
+        conn.request('GET', path)
+        r = conn.getresponse()
+        body = json.loads(r.read().decode())
+        conn.close()
+        return r.status, body
+
+    def _names(self, q):
+        status, body = self._get('/api/fsdirs?path=' + self.root + '&q=' + q)
+        self.assertEqual(status, 200)
+        return {o['name'] for o in body['objects']}, body
+
+    def test_exact_dir_found_deep(self):
+        names, body = self._names('target-dir')
+        self.assertEqual(names, {'target-dir'})
+        obj = body['objects'][0]
+        self.assertEqual(obj['type'], 'dir')
+        self.assertTrue(obj['path'].endswith('deep/sub/target-dir'))
+
+    def test_exact_file_found(self):
+        names, _ = self._names('target-file.txt')
+        self.assertEqual(names, {'target-file.txt'})
+
+    def test_strict_no_partial_match(self):
+        # 'target' — не 'target-dir' и не 'target-file.txt'; только TARGET (регистр)
+        names, _ = self._names('target')
+        self.assertEqual(names, {'TARGET'})
+
+    def test_hidden_dirs_not_walked(self):
+        names, _ = self._names('hidden-target')
+        self.assertEqual(names, set())
+
+    def test_empty_q_is_plain_listing(self):
+        status, body = self._get('/api/fsdirs?path=' + self.root)
+        self.assertEqual(status, 200)
+        self.assertIn('dirs', body)
+        self.assertNotIn('objects', body)
+
+
 if __name__ == '__main__':
     unittest.main()

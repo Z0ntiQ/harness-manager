@@ -630,6 +630,29 @@ function TreeApp({ open, setOpen }) {
       .then(d => { setAddPath(d.path); setAddParent(d.parent || null); setAddDirs(d.dirs || []); setAddErr('') })
       .catch(() => setAddErr('сервер недоступен'))
   }
+  // строгий поиск объекта по полному имени вглубь от текущей папки
+  // (запрос пользователя 30.11.2026): папки и файлы, совпадение точное
+  const browseSearch = (term) => {
+    const u = API + '/api/fsdirs' + (addPath ? '?path=' + encodeURIComponent(addPath) : '') +
+      '&q=' + encodeURIComponent(term)
+    apiGet(u)
+      .then(d => {
+        const found = d.objects || []
+        if (d.truncated) found.push({ name: 'найдлено ' + found.length +
+          ', обход остановлен (глубина 6) — уточни имя', path: null })
+        setAddDirs(found); setAddErr('')
+      })
+      .catch(() => setAddErr('сервер недоступен'))
+  }
+  // поле имени в режиме +H: строка -> поиск вглубь (дебаунс), пусто -> список папок
+  useEffect(() => {
+    if (!adding) return undefined
+    const term = filter.trim()
+    const t = setTimeout(() => {
+      if (term) browseSearch(term); else browseCd(addPath)
+    }, 400)
+    return () => clearTimeout(t)
+  }, [filter, adding])
   const openBrowse = () => { setAddErr(''); setAdding(true); browseCd(null) }
   const browseUp = () => { if (addParent) browseCd(addParent) }
   const addCancel = () => { setAdding(false); setAddPath(''); setAddErr(''); setAddDirs([]); setAddParent(null) }
@@ -746,7 +769,7 @@ function TreeApp({ open, setOpen }) {
                     ' · ' + plural(stats.files, 'файл', 'файла', 'файлов') }) : null,
         err ? jsx('span', { className: 'htv-stat', children: ' · сервер недоступен' }) : null,
         jsx('span', { className: 'htv-spacer' }),
-        jsx('input', { className: 'htv-search', placeholder: 'фильтр по имени…', value: filter,
+        jsx('input', { className: 'htv-search', placeholder: adding ? 'строгий поиск имени…' : 'фильтр по имени…', value: filter,
           onChange: e => setFilter(e.target.value), onPointerDown: e => e.stopPropagation() }),
         jsxs('label', { className: 'htv-lbl', children: [
           jsx('input', { type: 'checkbox', checked: full, onChange: e => setFull(e.target.checked) }),
@@ -784,13 +807,21 @@ function TreeApp({ open, setOpen }) {
                 ] }))
           : jsxs('div', { style: { display: 'contents' }, children: [
               jsx('div', { className: 'htv-tree', ref: treeBoxRef, style: treeW ? { width: treeW + 'px' } : undefined,
-                children: adding ? (addDirs || [])
-                    // поле имени фильтрует и список папок режима +H — то же
-                    // поведение, что у дерева (найдено пользователем 30.11.2026)
-                    .filter(d => !f || d.name.toLowerCase().includes(f))
-                    .map(d => jsx('div', {
-                    className: 'htv-row', style: { paddingLeft: '10px' },
-                    onClick: () => browseCd(d.path), children: '📁 ' + d.name }, d.path))
+                children: adding ? (addDirs || []).map(d => {
+                    if (!d.path) return jsx('div', { className: 'htv-ph',
+                        style: { paddingLeft: '10px' }, children: d.name }, 'trunc')
+                    // клик по файлу — перейти в его папку; по папке — войти
+                    const go = () => browseCd(d.type === 'file'
+                        ? d.path.slice(0, d.path.lastIndexOf('/')) : d.path)
+                    const rel = filter.trim() && addPath &&
+                        d.path.startsWith(addPath + '/') && d.path.length > addPath.length + 1
+                        ? d.path.slice(addPath.length + 1) : ''
+                    return jsxs('div', { className: 'htv-row',
+                        style: { paddingLeft: '10px' }, onClick: go, children: [
+                            jsx('span', { children: (d.type === 'file' ? '📄 ' : '📁 ') + d.name }),
+                            rel ? jsx('span', { className: 'htv-cnt', children: rel }) : null
+                        ] }, d.path)
+                  })
                   : H.length ? H.map((h, i) => jsxs('div', { children: [
                   jsxs('div', {
                     className: 'htv-hd',

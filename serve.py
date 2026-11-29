@@ -99,6 +99,11 @@ HOME_CONTENT_DIRS = {'memories', 'cron', 'plugins', 'plugins-disabled',
 HOME_CONTENT_PATHS = {'config.yaml'}
 # Журналы допустимы только внутри контентных каталогов (серверные логи — шум).
 LOG_EXTS = {'log'}
+# Границы строгого поиска объектов в менеджере папок (30.11.2026): обход
+# конечён даже от домашнего каталога.
+SEARCH_VISITED_MAX = 50000
+SEARCH_RESULTS_MAX = 200
+SEARCH_DEPTH_MAX = 6
 MAX_EDIT_BYTES = 512 * 1024
 
 
@@ -317,7 +322,9 @@ class H(BaseHTTPRequestHandler):
     def _fsdirs(self, qs):
         """Список подпапок для встроенного менеджера выбора папки (read-only).
         path пустой -> домашний каталог. Скрытые и файлы пропускаем, сортировка
-        по имени; parent — чтобы кнопка «вверх» не считала на клиенте."""
+        по имени; parent — чтобы кнопка «вверх» не считала на клиенте.
+        q задан -> строгий поиск объекта по полному имени вглубь от path
+        (папки и файлы; запрос пользователя 30.11.2026)."""
         raw = qs.get('path', [''])[0] or os.path.expanduser('~')
         p = os.path.realpath(os.path.expanduser(raw))
         if not os.path.exists(p):
@@ -325,6 +332,10 @@ class H(BaseHTTPRequestHandler):
             return
         if not os.path.isdir(p):
             self._json(400, {'error': f'это не каталог: {p}'})
+            return
+        q = (qs.get('q', [''])[0] or '').strip().lower()
+        if q:
+            self._fssearch(p, q)
             return
         try:
             names = sorted(n for n in os.listdir(p)
@@ -336,6 +347,44 @@ class H(BaseHTTPRequestHandler):
         self._json(200, {'path': p,
                          'parent': os.path.dirname(p) if p != '/' else None,
                          'dirs': [{'name': n, 'path': os.path.join(p, n)} for n in names]})
+
+    def _fssearch(self, root, q):
+        """Строгий поиск по полному имени (q уже lower) вглубь от root.
+        BFS: мелкие срабатывания раньше глубоких; обход ограничен, чтобы один
+        запрос не сканировал весь дом. Скрытые и служебные каталоги пропускаем,
+        Library — данные приложений macOS (миллионы каталогов, вне поиска)."""
+        out, truncated = [], False
+        visited = 0
+        queue = [(root, 0)]
+        skip = EXCLUDE_DIRS | {'Library'}
+        while queue and not truncated:
+            d, depth = queue.pop(0)
+            try:
+                with os.scandir(d) as it:
+                    for e in it:
+                        visited += 1
+                        if visited > SEARCH_VISITED_MAX:
+                            truncated = True
+                            break
+                        if e.name.startswith('.') or e.name in skip:
+                            continue
+                        try:
+                            is_dir = e.is_dir()
+                        except OSError:
+                            continue
+                        if e.name.lower() == q:
+                            out.append({'name': e.name, 'path': e.path,
+                                        'type': 'dir' if is_dir else 'file'})
+                            if len(out) >= SEARCH_RESULTS_MAX:
+                                truncated = True
+                                break
+                        if is_dir and depth < SEARCH_DEPTH_MAX:
+                            queue.append((e.path, depth + 1))
+            except OSError:
+                continue
+        self._json(200, {'path': root,
+                         'parent': os.path.dirname(root) if root != '/' else None,
+                         'q': q, 'objects': out, 'truncated': truncated})
 
     def _post_harness_add(self):
         try:
