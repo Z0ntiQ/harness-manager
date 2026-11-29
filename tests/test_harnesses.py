@@ -218,6 +218,8 @@ class TestHarnessHttp(unittest.TestCase):
         status, body = self._get('/api/file?h=' + hid + '&path=NOTE.md')
         self.assertEqual(status, 200)
         self.assertIn('second/NOTE.md', body['content'])
+        # плагин сохраняет по info.h — сервер обязан вернуть разрешённый корень
+        self.assertEqual(body['h'], hid)
         # тот же путь вне своего корня — 404
         status, _ = self._get('/api/file?path=NOTE.md')
         self.assertEqual(status, 404)

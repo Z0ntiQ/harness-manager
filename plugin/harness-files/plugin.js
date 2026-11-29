@@ -263,9 +263,14 @@ function TreeApp({ open, setOpen }) {
   const selRef = useRef(null), viewRef = useRef(null), infoRef = useRef(null)
   useEffect(() => { selRef.current = sel; viewRef.current = view; infoRef.current = info }, [sel, view, info])
 
-  // правка одного харнеса без трогания остальных
+  // правка одного харнеса без трогания остальных; patch — объект или
+  // функция от свежего элемента (для open — как функциональный setState)
   const patchH = (id, patch) => setH(list => {
-    const next = list.map(x => (x.id === id ? Object.assign({}, x, patch) : x))
+    const next = list.map(x => {
+      if (x.id !== id) return x
+      const p = typeof patch === 'function' ? patch(x) : patch
+      return Object.assign({}, x, p)
+    })
     hRef.current = next
     return next
   })
@@ -581,8 +586,11 @@ function TreeApp({ open, setOpen }) {
                     ]
                   }),
                   h.collapsed ? null : (h.tree
-                    ? jsx(Node, { n: h.tree, depth: 0, open: h.open,
-                        setOpen: upd => patchH(h.id, { open: upd(h.open) }), filter: f, sel, pick }, h.id)
+                    // корень не рендерим строкой — его роль играет цветная шапка секции
+                    ? jsx('div', { children: (h.tree.children || []).map(c => jsx(Node, {
+                        n: c, depth: 0, open: h.open,
+                        setOpen: upd => patchH(h.id, x => ({ open: upd(x.open) })), filter: f, sel, pick
+                      }, c.hid + '/' + c.path)) }, h.id)
                     : jsx('div', { className: 'htv-empty', style: { padding: 10 }, children: 'нет доступа к папке' }))
                 ] }, h.id))
                   : jsx('div', { className: 'htv-empty', style: { padding: 10 }, children: '…' }) }),

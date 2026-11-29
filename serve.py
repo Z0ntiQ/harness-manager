@@ -4,7 +4,7 @@
 Маршруты:
   GET  /              -> index.html
   GET  /api/tree      -> JSON: дерево репозитория (шум excluded); ?h=<id> — корень харнеса
-  GET  /api/file      -> JSON: {path, content, editable, note}; ?h=<id> — корень харнеса
+  GET  /api/file      -> JSON: {h, path, content, editable, note}; ?h=<id> — корень харнеса
   POST /api/save      -> JSON {path, content, h?} -> запись файла
   GET  /api/harnesses -> JSON: список харнесов (default первый)
   POST /api/harnesses/add    -> {path} или {pick:true} (диалог macOS) -> добавить корень
@@ -217,6 +217,9 @@ class H(BaseHTTPRequestHandler):
                 return
             res = read_file(p)
             res['path'] = rel
+            # клиент сохраняет по этому полю: без эха файл из чужого корня
+            # уехал бы в default (найдено ревью 30.11.2026)
+            res['h'] = qs.get('h', ['default'])[0]
             self._json(200, res)
         elif u.path == '/api/ui/next':
             # одна активная команда; просроченная (TTL в UiBroker) гасится
