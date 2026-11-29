@@ -108,6 +108,7 @@ const CSS = `
 .htv-x{margin-left:auto;opacity:0;cursor:pointer;font-size:11px;padding:0 6px;
   color:var(--muted-foreground);flex:none}
 .htv-row:hover .htv-x{opacity:.75}
+.htv-hd:hover .htv-x{opacity:.75}
 .htv-x:hover{color:var(--htv-err);opacity:1}
 /* Рамка-луч вокруг недавних папок: яркость гаснет вместе со свежестью (--htv-beam-o). */
 @property --htv-beam-a{syntax:'<angle>';initial-value:0deg;inherits:false}
@@ -708,7 +709,7 @@ function TreeApp({ open, setOpen }) {
     for (const hid of Object.keys(excluded || {})) {
       for (const p of (excluded[hid] || [])) {
         rows.push(jsxs('div', { className: 'htv-row', style: { paddingLeft: '10px' }, children: [
-          jsx('span', { children: '👁 ' + p }),
+          jsx('span', { children: p === '.' ? '🗂 вся папка харнеса' : '👁 ' + p }),
           jsx('span', { className: 'htv-cnt', children: names[hid] || hid }),
           jsx('button', { className: 'htv-btn ghost', type: 'button',
             style: { marginLeft: 'auto' }, onClick: () => unhide(hid, p), children: '↩ вернуть' })
@@ -899,7 +900,12 @@ function TreeApp({ open, setOpen }) {
                     onClick: () => { haptic('tap'); patchH(h.id, { collapsed: !h.collapsed }) },
                     children: [
                       jsx('span', { className: 'htv-arw' + (!h.collapsed ? ' op' : ''), children: '▶' }),
-                      jsx('span', { className: 'htv-hn', children: '🗂 ' + h.name })
+                      jsx('span', { className: 'htv-hn', children: '🗂 ' + h.name }),
+                      // убрать весь харнес из рабочего списка (path '.' = корень),
+                      // без чекбокса редактирования (запрос пользователя 30.11.2026)
+                      hideNode ? jsx('span', { className: 'htv-x', title: 'убрать весь харнес из списка',
+                        onClick: e => { e.stopPropagation(); hideNode({ hid: h.id, path: '.' }) },
+                        children: '✕' }) : null
                     ]
                   }),
                   h.collapsed ? null : (h.tree

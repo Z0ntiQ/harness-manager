@@ -101,8 +101,20 @@ class TestExcludes(unittest.TestCase):
         self.assertEqual(body['excludes'], {'default': ['gone/deep']})
         self._req('POST', '/api/excludes/clear', {'h': 'default'})
 
+    def test_root_excludes_whole_harness(self):
+        # пустой путь = корень: дерево харнеса пустеет целиком (30.11.2026)
+        status, body = self._req('POST', '/api/excludes/add', {'h': 'default', 'path': ''})
+        self.assertEqual(status, 200)
+        _, body = self._req('GET', '/api/tree')
+        self.assertEqual(body['children'], [])
+        _, body = self._req('GET', '/api/ui/state')
+        self.assertEqual(body['excludes'], {'default': ['.']})
+        status, _ = self._req('POST', '/api/excludes/remove', {'h': 'default', 'path': '.'})
+        self.assertEqual(status, 200)
+        self.assertTrue({'gone', 'keep'} <= self._tree_names())
+
     def test_bad_paths_rejected(self):
-        for bad in ('', '..', '../x', '/abs'):
+        for bad in ('..', '../x', '/abs'):
             status, body = self._req('POST', '/api/excludes/add', {'h': 'default', 'path': bad})
             self.assertEqual(status, 400, bad)
         status, _ = self._req('POST', '/api/excludes/add', {'h': 'nosuch', 'path': 'gone'})

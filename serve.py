@@ -280,12 +280,17 @@ class H(BaseHTTPRequestHandler):
                 self._json(404, {'error': 'харнес не найден'})
                 return
             excl, cdirs, cpaths = tree_policy(root)
-            hid = qs.get('h', ['default'])[0]
+            hid = qs.get('h', [''])[0] or 'default'
+            user_excl = _excludes.get(hid)
+            # '.' — исключён весь харнес: дерево пустое, обход не начинаем
+            if '.' in user_excl:
+                self._json(200, {'root': os.path.basename(root), 'children': []})
+                return
             self._json(200, {'root': os.path.basename(root),
                              'children': build_tree(root, full=full,
                                                     excl=excl, cdirs=cdirs,
                                                     cpaths=cpaths,
-                                                    user_excl=_excludes.get(hid))})
+                                                    user_excl=user_excl)})
         elif u.path == '/api/harnesses':
             self._json(200, {'harnesses': _harnesses.list()})
         elif u.path == '/api/fsdirs':
@@ -462,7 +467,8 @@ class H(BaseHTTPRequestHandler):
             return
         rel = norm_rel(payload.get('path', ''))
         raw = str(payload.get('path', ''))
-        if not rel or rel.split('/')[0] == '..' or raw.startswith('/'):
+        if rel.split('/')[0] == '..' or raw.startswith('/'):
+            # rel == '.' — весь харнес (корень), это допустимо
             self._json(400, {'error': 'нужен относительный путь внутри харнеса'})
             return
         if action == 'add':
