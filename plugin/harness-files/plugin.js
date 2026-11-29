@@ -61,6 +61,27 @@ const CSS = `
 .htv-row:hover{background:var(--chrome-action-hover,rgba(128,128,128,.12))}
 .htv-row.sel{background:color-mix(in srgb,var(--htv-acc) 22%,transparent)}
 .htv-row.recent .htv-nm{color:var(--htv-ok)}
+/* Рамка-луч вокруг недавних папок: зацикленный блик по периметру (29.11.2026). */
+@property --htv-beam-a{syntax:'<angle>';initial-value:0deg;inherits:false}
+.htv-row.dir.recent{position:relative}
+.htv-row.dir.recent::after{
+  content:'';position:absolute;inset:0;border-radius:4px;pointer-events:none;
+  padding:1px;
+  background:conic-gradient(from var(--htv-beam-a),
+    transparent 0 240deg,
+    color-mix(in srgb,var(--htv-ok) 25%,transparent) 275deg,
+    color-mix(in srgb,var(--htv-ok) 90%,transparent) 315deg,
+    color-mix(in srgb,var(--htv-ok) 25%,transparent) 345deg,
+    transparent 360deg);
+  -webkit-mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite:xor;mask-composite:exclude;
+  animation:htv-beam 3.5s linear infinite;
+}
+@keyframes htv-beam{to{--htv-beam-a:360deg}}
+@media (prefers-reduced-motion:reduce){
+  .htv-row.dir.recent::after{animation:none;
+    background:color-mix(in srgb,var(--htv-ok) 45%,transparent)}
+}
 .htv-tip{position:fixed;z-index:10000;background:var(--htv-code);color:var(--htv-code-fg);
   border-radius:5px;padding:3px 8px;font-size:11px;pointer-events:none;
   white-space:nowrap;box-shadow:0 2px 10px rgba(0,0,0,.5)}
@@ -149,7 +170,8 @@ document.addEventListener('click', hoverOff)
 // ---- дерево ----
 function Node({ n, depth, open, setOpen, filter, sel, pick }) {
   const hit = filter && n.name.toLowerCase().includes(filter)
-  const rowCls = 'htv-row' + (sel === n.path ? ' sel' : '') + (isRecent(n) ? ' recent' : '')
+  const rowCls = 'htv-row' + (n.type === 'dir' ? ' dir' : '')
+    + (sel === n.path ? ' sel' : '') + (isRecent(n) ? ' recent' : '')
   const pad = { paddingLeft: 10 + depth * 14 + 'px' }
   if (n.type === 'dir') {
     const op = open.has(n.path)

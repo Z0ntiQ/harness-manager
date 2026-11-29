@@ -34,6 +34,27 @@ aside{width:340px;min-width:280px;background:var(--side);border-right:1px solid 
 .row.selected{border-left-color:var(--brand);background:rgba(9,105,218,.1)}
 /* Недавние изменения (7 дней) — приглушённый зелёный из токена --ok (29.11.2026). */
 .row.recent .name{color:var(--ok)}
+/* Рамка-луч вокруг недавних папок: зацикленный световой блик по периметру. */
+@property --htv-beam-a{syntax:'<angle>';initial-value:0deg;inherits:false}
+.row.dir.recent{position:relative}
+.row.dir.recent::after{
+  content:'';position:absolute;inset:0;border-radius:5px;pointer-events:none;
+  padding:1px;
+  background:conic-gradient(from var(--htv-beam-a),
+    transparent 0 240deg,
+    color-mix(in srgb,var(--ok) 25%,transparent) 275deg,
+    color-mix(in srgb,var(--ok) 90%,transparent) 315deg,
+    color-mix(in srgb,var(--ok) 25%,transparent) 345deg,
+    transparent 360deg);
+  -webkit-mask:linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite:xor;mask-composite:exclude;
+  animation:htv-beam 3.5s linear infinite;
+}
+@keyframes htv-beam{to{--htv-beam-a:360deg}}
+@media (prefers-reduced-motion:reduce){
+  .row.dir.recent::after{animation:none;
+    background:color-mix(in srgb,var(--ok) 45%,transparent)}
+}
 #tip{position:fixed;z-index:200;background:var(--dark);color:var(--dark-text);
   border-radius:5px;padding:3px 8px;font-size:11px;pointer-events:none;
   white-space:nowrap;box-shadow:0 2px 8px rgba(30,41,59,.25)}
