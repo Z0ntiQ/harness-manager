@@ -784,7 +784,11 @@ function TreeApp({ open, setOpen }) {
                 ] }))
           : jsxs('div', { style: { display: 'contents' }, children: [
               jsx('div', { className: 'htv-tree', ref: treeBoxRef, style: treeW ? { width: treeW + 'px' } : undefined,
-                children: adding ? (addDirs || []).map(d => jsx('div', {
+                children: adding ? (addDirs || [])
+                    // поле имени фильтрует и список папок режима +H — то же
+                    // поведение, что у дерева (найдено пользователем 30.11.2026)
+                    .filter(d => !f || d.name.toLowerCase().includes(f))
+                    .map(d => jsx('div', {
                     className: 'htv-row', style: { paddingLeft: '10px' },
                     onClick: () => browseCd(d.path), children: '📁 ' + d.name }, d.path))
                   : H.length ? H.map((h, i) => jsxs('div', { children: [
