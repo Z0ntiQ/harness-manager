@@ -13,9 +13,12 @@ import threading
 
 
 class HarnessRegistry:
-    def __init__(self, store_path, default_root):
+    def __init__(self, store_path, default_root, default_name=None):
         self._store = store_path
         self._default = os.path.realpath(default_root)
+        # Отображаемое имя default: по умолчанию — basename корня; для домашнего
+        # каталога Hermes вызывающий передаёт 'hermes' (30.11.2026).
+        self._default_name = default_name or os.path.basename(self._default)
         self._lock = threading.Lock()
         self._items = []  # [{id, name, path}] без default
         self._load()
@@ -51,7 +54,7 @@ class HarnessRegistry:
 
     def list(self):
         with self._lock:
-            out = [{'id': 'default', 'name': os.path.basename(self._default),
+            out = [{'id': 'default', 'name': self._default_name,
                     'path': self._default, 'builtin': True}]
             out += [dict(i, builtin=False) for i in self._items]
             return out

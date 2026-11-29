@@ -13,7 +13,8 @@
   GET  /api/ui/next   -> одна активная команда плагина или {}
   POST /api/ui/state  -> репорт состояния панели
   GET  /api/ui/state  -> последний репорт + reported_at
-Порт по умолчанию 8791. Корень дерева — путь аргументом (default harness-core).
+Порт по умолчанию 8791. Корень дерева — путь аргументом (default: ~/.hermes —
+собственные настройки Hermes, решение пользователя 30.11.2026).
 Команды /api/ui адресуют default-харнес (путь относительный; явный "<id>/"
 префикс выбирает добавленный корень). Пути в репорте /api/ui/state — все с
 префиксом "<id>/"; репорт содержит harnessIds — маркер ранящей версии плагина,
@@ -21,6 +22,7 @@
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -35,16 +37,34 @@ from harness_registry import HarnessRegistry
 # команды панели — тот же whitelist, что валидируется до put (design 2026-11-29)
 UI_CMDS = {'open', 'close', 'expand', 'collapse', 'select', 'close_file', 'full',
            'reload', 'tree_reload', 'filter', 'edit', 'content', 'save', 'revert',
-           'section', 'add_harness', 'add_close', 'pos', 'size', 'treew'}
+           'section', 'add_harness', 'add_close', 'add_path', 'add_up', 'add_submit',
+           'pos', 'size', 'treew',
+           'mark', 'unmark_all', 'del', 'del_yes', 'del_no'}
 _ui = UiBroker()
 
+# Дефолтный корень = собственный домашний каталог Hermes: виджет пишется для
+# Hermes, дефолтным харнесом является его конфигурация (решение пользователя
+# 30.11.2026). Аргументом можно задать любой другой корень.
+HERMES_HOME = os.path.realpath(os.path.expanduser('~/.hermes'))
 ROOT = os.path.realpath(
-    sys.argv[1] if len(sys.argv) > 1
-    else os.path.expanduser('~/MyAiWorkspace/harness-core'))
+    sys.argv[1] if len(sys.argv) > 1 else HERMES_HOME)
 PORT = int(os.environ.get('HTV_PORT', '8791'))
 HERE = os.path.dirname(os.path.abspath(__file__))
+# корзина: удалённое остаётся восстановимым (HTV_TRASH — для тестов)
+TRASH = os.path.realpath(os.environ.get('HTV_TRASH') or os.path.expanduser('~/.Trash'))
+
+
+def _to_trash(p):
+    base = os.path.basename(p)
+    dst = os.path.join(TRASH, base)
+    if os.path.exists(dst):  # коллизия имён — суффикс времени, как делает Finder
+        stem, ext = os.path.splitext(base)
+        dst = os.path.join(TRASH, f'{stem}-{int(time.time())}{ext}')
+    shutil.move(p, dst)
 # Реестр дополнительных харнесов: файл рядом с сервером, default = ROOT.
-_harnesses = HarnessRegistry(os.path.join(HERE, 'harnesses.json'), ROOT)
+_harnesses = HarnessRegistry(
+    os.path.join(HERE, 'harnesses.json'), ROOT,
+    default_name='hermes' if ROOT == HERMES_HOME else None)
 
 EXCLUDE_DIRS = {'.git', '.venv', 'vendor', '__pycache__', '.pytest_cache',
                 '.ruff_cache', '.data', '.mypy_cache', 'graphify-out',
@@ -59,15 +79,48 @@ CONTENT_EXTS = {'md'}
 # Контентные каталоги: содержимое целиком (код скиллов, конфиги, журналы задач).
 CONTENT_DIRS = {'skills', 'defaults', 'runs'}
 CONTENT_PATHS = {'logs/task_scripts'}
+# Домашний корень Hermes (default при отсутствии аргумента): шум рантайма
+# отсекается только при обходе этого корня — другие харнесы живут общей
+# политикой. Контент домашнего корня — настройки Hermes (решение пользователя
+# 30.11.2026). hermes-agent — исходники приложения, не настройки: вне обхода,
+# добавить можно отдельно через +H.
+HOME_NOISE = {
+    'cache', 'models', 'installs', 'bin', 'tools', 'audio_cache',
+    'image_cache', 'bootstrap-cache', 'composer-pastes', 'attachments',
+    'images', 'assets', 'bot_relay', 'desktop', 'gateway', 'state',
+    'sessions', 'telemetry', 'pairing', 'pending', 'pending_messages',
+    'locks', 'runtime', 'runtimes', 'sandboxes', 'scrape_profiles',
+    'source-checks', 'pets', 'kanban', 'platforms', 'plugin-update-checks',
+    'lsp', 'shared', 'backups', 'automation_ui', 'hop-lite-tool',
+    'sso_snapshots', 'vault', 'hermes-agent', 'venvs',
+}
+HOME_CONTENT_DIRS = {'memories', 'cron', 'plugins', 'plugins-disabled',
+                     'desktop-plugins', 'hooks', 'scripts', 'uiscripts'}
+HOME_CONTENT_PATHS = {'config.yaml'}
 # Журналы допустимы только внутри контентных каталогов (серверные логи — шум).
 LOG_EXTS = {'log'}
 MAX_EDIT_BYTES = 512 * 1024
 
 
-def in_content_area(rel):
+def in_content_area(rel, cdirs=None, cpaths=None):
     """Путь внутри контентного каталога скиллов."""
+    cdirs = CONTENT_DIRS if cdirs is None else cdirs
+    cpaths = CONTENT_PATHS if cpaths is None else cpaths
     return any(rel == p or rel.startswith(p + '/')
-               for p in CONTENT_DIRS | CONTENT_PATHS)
+               for p in cdirs | cpaths)
+
+
+def tree_policy(root_abs):
+    """(исключаемые каталоги, контентные каталоги, контентные пути) для корня.
+
+    Домашний корень Hermes получает свою политику: шум рантайма отсекается на
+    уровне обхода, настройки становятся контентом. Остальные корни — общая.
+    """
+    if os.path.realpath(root_abs) == ROOT:
+        return (EXCLUDE_DIRS | HOME_NOISE,
+                CONTENT_DIRS | HOME_CONTENT_DIRS,
+                CONTENT_PATHS | HOME_CONTENT_PATHS)
+    return EXCLUDE_DIRS, CONTENT_DIRS, CONTENT_PATHS
 
 _lock = threading.Lock()
 
@@ -108,7 +161,9 @@ def _mtime(p):
         return 0
 
 
-def build_tree(abs_dir, rel='', full=False):
+def build_tree(abs_dir, rel='', full=False, excl=None, cdirs=None,
+               cpaths=None):
+    excl = EXCLUDE_DIRS if excl is None else excl
     entries = []
     try:
         # Порядок как в UI: без учёта регистра, затем точный (29.11.2026).
@@ -123,9 +178,9 @@ def build_tree(abs_dir, rel='', full=False):
         r = f'{rel}/{name}' if rel else name
         if os.path.isdir(full_path):
             # Кэш-папки — вне дерева в любом режиме (29.11.2026).
-            if name in EXCLUDE_DIRS:
+            if name in excl:
                 continue
-            children = build_tree(full_path, r, full)
+            children = build_tree(full_path, r, full, excl, cdirs, cpaths)
             if not children:  # пустая после фильтрации ветвь не нужна
                 continue
             # «Последнее изменение» папки — самый свежий mtime поддерева,
@@ -135,7 +190,10 @@ def build_tree(abs_dir, rel='', full=False):
                          'children': children})
         elif os.path.isfile(full_path):
             ext = name.rsplit('.', 1)[1].lower() if '.' in name else ''
-            in_content = in_content_area(rel)
+            # Контент: каталог-родитель в контентном списке ИЛИ файл назван
+            # явно (HOME_CONTENT_PATHS: config.yaml, 30.11.2026).
+            _cp = CONTENT_PATHS if cpaths is None else cpaths
+            in_content = (in_content_area(rel, cdirs, _cp) or r in _cp)
             # Журналы — только в контентных каталогах скиллов.
             noise = EXCLUDE_EXTS - (LOG_EXTS if in_content else set())
             if ext in noise or '.bak' in name.lower():  # любые бэкапы
@@ -205,10 +263,15 @@ class H(BaseHTTPRequestHandler):
             if root is None:
                 self._json(404, {'error': 'харнес не найден'})
                 return
+            excl, cdirs, cpaths = tree_policy(root)
             self._json(200, {'root': os.path.basename(root),
-                             'children': build_tree(root, full=full)})
+                             'children': build_tree(root, full=full,
+                                                    excl=excl, cdirs=cdirs,
+                                                    cpaths=cpaths)})
         elif u.path == '/api/harnesses':
             self._json(200, {'harnesses': _harnesses.list()})
+        elif u.path == '/api/fsdirs':
+            self._fsdirs(parse_qs(u.query))
         elif u.path == '/api/file':
             qs = parse_qs(u.query)
             rel = qs.get('path', [''])[0]
@@ -244,10 +307,35 @@ class H(BaseHTTPRequestHandler):
             self._post_harness_add()
         elif path == '/api/harnesses/remove':
             self._post_harness_remove()
+        elif path == '/api/delete':
+            self._post_delete()
         elif path != '/api/save':
             self._json(404, {'error': 'no route'})
         else:
             self._post_save()
+
+    def _fsdirs(self, qs):
+        """Список подпапок для встроенного менеджера выбора папки (read-only).
+        path пустой -> домашний каталог. Скрытые и файлы пропускаем, сортировка
+        по имени; parent — чтобы кнопка «вверх» не считала на клиенте."""
+        raw = qs.get('path', [''])[0] or os.path.expanduser('~')
+        p = os.path.realpath(os.path.expanduser(raw))
+        if not os.path.exists(p):
+            self._json(400, {'error': f'папка не найдена: {p}'})
+            return
+        if not os.path.isdir(p):
+            self._json(400, {'error': f'это не каталог: {p}'})
+            return
+        try:
+            names = sorted(n for n in os.listdir(p)
+                           if not n.startswith('.')
+                           and os.path.isdir(os.path.join(p, n)))
+        except OSError as e:
+            self._json(400, {'error': f'не удалось прочитать папку: {e}'})
+            return
+        self._json(200, {'path': p,
+                         'parent': os.path.dirname(p) if p != '/' else None,
+                         'dirs': [{'name': n, 'path': os.path.join(p, n)} for n in names]})
 
     def _post_harness_add(self):
         try:
@@ -281,6 +369,46 @@ class H(BaseHTTPRequestHandler):
             self._json(400, {'error': err})
             return
         self._json(200, {'ok': True})
+
+    def _post_delete(self):
+        # удаление = перенос в корзину (правило пользователя 30.11.2026:
+        # файл должен быть восстановим); папка — только пустая
+        # (сначала вложения, потом папка)
+        try:
+            payload = self._read_json_body()
+            paths = payload['paths']
+        except (ValueError, KeyError, TypeError):
+            self._json(400, {'error': 'ожидается JSON {paths: [...]}'})
+            return
+        if not isinstance(paths, list):
+            self._json(400, {'error': 'ожидается JSON {paths: [...]}'})
+            return
+        root = _harnesses.root_for(payload.get('h') or 'default')
+        if root is None:
+            self._json(404, {'error': 'харнес не найден'})
+            return
+        deleted, errors = [], []
+        for rel in paths:
+            p = safe_path(str(rel), root)
+            if not p or not os.path.exists(p):
+                errors.append({'path': rel, 'error': 'вне корня или не найдено'})
+                continue
+            if os.path.isdir(p):
+                if os.listdir(p):
+                    errors.append({'path': rel, 'error': 'папка не пуста'})
+                    continue
+                try:
+                    _to_trash(p)
+                    deleted.append(rel)
+                except OSError as e:
+                    errors.append({'path': rel, 'error': str(e)})
+            else:
+                try:
+                    _to_trash(p)
+                    deleted.append(rel)
+                except OSError as e:
+                    errors.append({'path': rel, 'error': str(e)})
+        self._json(200, {'deleted': deleted, 'errors': errors})
 
     def _read_json_body(self):
         n = int(self.headers.get('Content-Length', '0'))

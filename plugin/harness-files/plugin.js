@@ -14,6 +14,16 @@ import { jsx, jsxs } from 'react/jsx-runtime'
 
 const ID = 'harness-files'
 const API = 'http://127.0.0.1:8791'
+let Pctx = null  // контекст плагина: ctx.os.openExternal для кнопки Start
+// порядковый номер репорта: сервер отбрасывает опоздавшие. Хранится в
+// localStorage — при перемонтировании счётчик не обнуляется, иначе новые
+// репорты (seq с нуля) сервер отбрасывал бы как устаревшие.
+let rptSeq = parseInt(localStorage.getItem('htv.rseq') || '0', 10) || 0
+// личность экземпляра: генерируется при загрузке и НЕ сохраняется.
+// Смена inst говорит broker'у, что это свежий экземпляр и его seq
+// начинается заново — ворота сбрасываются (иначе перезагрузка плагина
+// с чистым localStorage замораживает панель навсегда).
+const INST = Math.random().toString(36).slice(2, 10)
 const LS_OPEN = 'htv.open'
 const LS_FULL = 'htv.full'
 const LS_SIZE = 'htv.size'
@@ -33,11 +43,26 @@ const CSS = `
   /* палитра ui-palette-spec: 1 акцент + 6 различимых тонов харнесов */
   --htv-h1:#4f8cff; --htv-h2:#2f9e63; --htv-h3:#d9822b;
   --htv-h4:#a06bd4; --htv-h5:#c9557a; --htv-h6:#3fa7b8;
+  --htv-neon:#c8e94f; /* фирменный салатовый Bunny (тот же тон, что градиент свежести) */
 }
 .htv-chip{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 9px;border-radius:7px;
-  border:1px solid transparent;background:transparent;color:var(--htv-mut);font:500 12px/1 inherit;cursor:pointer}
-.htv-chip:hover{background:var(--chrome-action-hover,rgba(128,128,128,.14));color:var(--htv-fg)}
-.htv-chip.on{border-color:var(--htv-acc);color:var(--htv-fg)}
+  border:1px solid transparent;background:transparent;color:var(--htv-neon);font:600 12px/1 inherit;cursor:pointer;
+  animation:htv-neon 4.5s ease-in-out infinite alternate}
+.htv-chip:hover{background:var(--chrome-action-hover,rgba(128,128,128,.14))}
+.htv-chip.on{border-color:var(--htv-acc)}
+/* медленный неон: дыхание свечения без резких вспышек; покой — по prefers-reduced-motion */
+@keyframes htv-neon{
+  from{text-shadow:0 0 2px rgba(200,233,79,.25);opacity:.85}
+  to{text-shadow:0 0 8px rgba(200,233,79,.85),0 0 18px rgba(200,233,79,.35);opacity:1}}
+@media (prefers-reduced-motion: reduce){.htv-chip{animation:none;text-shadow:0 0 6px rgba(200,233,79,.5)}}
+/* пометка на удаление и своя модалка подтверждения (не системная) */
+.htv-row.marked .htv-nm{text-decoration:line-through;opacity:.65}
+.htv-mark{margin-left:auto;accent-color:var(--htv-err);cursor:pointer}
+.htv-delmask{position:fixed;inset:0;z-index:1300;background:rgba(8,10,14,.55);display:flex;align-items:center;justify-content:center}
+.htv-del{min-width:300px;max-width:70%;max-height:70%;overflow:auto;background:var(--htv-bg);border:1px solid var(--htv-err);border-radius:10px;padding:14px;color:var(--htv-fg)}
+.htv-del ul{margin:8px 0;padding-left:18px}
+.htv-btn.danger{border-color:var(--htv-err);color:var(--htv-err)}
+.htv-btn.neon{border-color:var(--htv-neon);color:var(--htv-neon)}
 /* позиция по умолчанию — по центру; во время перетаскивания comes inline left/top */
 .htv-panel{position:fixed;left:50%;transform:translateX(-50%);top:44px;z-index:1200;
   max-width:calc(100vw - 24px);min-width:480px;min-height:300px;resize:both;
@@ -62,6 +87,7 @@ const CSS = `
   border-bottom:1px solid var(--htv-line);background:color-mix(in srgb,var(--htv-acc) 6%,transparent)}
 .htv-addrow input{flex:1;min-width:0}
 .htv-addrow .err{color:var(--htv-warn);font:400 11px/1 inherit;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.htv-bpath{flex:1;min-width:0;color:var(--htv-mut);font:400 11px/1 inherit;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .htv-lbl{display:inline-flex;align-items:center;gap:6px;font:400 12px/1 inherit;color:var(--htv-mut);cursor:pointer;user-select:none}
 .htv-btn{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:7px;
   border:1px solid var(--htv-line);background:transparent;color:var(--htv-fg);font:500 12px/1 inherit;cursor:pointer}
@@ -76,6 +102,10 @@ const CSS = `
 .htv-hd:hover{background:color-mix(in srgb,var(--hcolor) 20%,transparent)}
 .htv-hn{font:600 12px/1.4 inherit;color:var(--hcolor);white-space:nowrap}
 .htv-hp{font:400 10.5px/1.4 inherit;color:var(--htv-mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* детерминированная подсказка: при наведении путь разворачивается целиком.
+   Нативный title зависит от паузы курсора и работает нестабильно — найден
+   пользователем 30.11.2026 (на одну строку подсказка всплывала, на другую нет) */
+.htv-hd:hover .htv-hp{white-space:normal;word-break:break-all}
 .htv-row{display:flex;align-items:center;gap:6px;padding:3px 10px;cursor:pointer;white-space:nowrap;border-radius:0}
 .htv-row:hover{background:var(--chrome-action-hover,rgba(128,128,128,.12))}
 .htv-row.sel{background:color-mix(in srgb,var(--htv-acc) 22%,transparent)}
@@ -176,7 +206,7 @@ const plural = (n, one, few, many) => {
   return n + ' ' + (m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? few : many)
 }
 // ---- дерево (ключи узлов — hid/path) ----
-function Node({ n, depth, open, setOpen, filter, sel, pick }) {
+function Node({ n, depth, open, setOpen, filter, sel, pick, markOn, markedSet, toggleMark }) {
   const key = n.hid + '/' + n.path
   const hit = filter && n.name.toLowerCase().includes(filter)
   // градиент свежести (правило пользователя 30.11.2026): 0 мин -> жёлто-зелёное свечение,
@@ -185,6 +215,7 @@ function Node({ n, depth, open, setOpen, filter, sel, pick }) {
   const t = Math.max(0, 1 - age / RECENT_S)
   const rowCls = 'htv-row' + (n.type === 'dir' ? ' dir' : '')
     + (sel === key ? ' sel' : '') + (t > 0 ? ' recent' : '')
+    + (markedSet && markedSet.has(key) ? ' marked' : '')
   const pad = { paddingLeft: 10 + depth * 14 + 'px' }
   const rowStyle = t > 0 ? Object.assign({}, pad, { '--htv-beam-o': t.toFixed(2) }) : pad
   const nmStyle = t > 0 ? {
@@ -195,7 +226,8 @@ function Node({ n, depth, open, setOpen, filter, sel, pick }) {
     const op = open.has(key)
     // kids уже отсортированы сервером (папки первыми, имена по алфавиту).
     const kids = (n.children || [])
-      .map(c => jsx(Node, { n: c, depth: depth + 1, open, setOpen, filter, sel, pick }, c.hid + '/' + c.path))
+      .map(c => jsx(Node, { n: c, depth: depth + 1, open, setOpen, filter, sel, pick,
+        markOn, markedSet, toggleMark }, c.hid + '/' + c.path))
     if (filter && !hit && kids.length === 0) return null
     const show = filter || op
     return jsxs('div', {
@@ -206,7 +238,10 @@ function Node({ n, depth, open, setOpen, filter, sel, pick }) {
           children: [
             jsx('span', { className: 'htv-arw' + (show && !filter ? ' op' : ''), children: '▶' }),
             jsx('span', { className: 'htv-nm dir', style: nmStyle, children: '📁 ' + n.name }),
-            jsx('span', { className: 'htv-cnt', children: plural(n.files || 0, 'файл', 'файла', 'файлов') })
+            jsx('span', { className: 'htv-cnt', children: plural(n.files || 0, 'файл', 'файла', 'файлов') }),
+            markOn ? jsx('input', { type: 'checkbox', className: 'htv-mark', checked: markedSet.has(key),
+              title: 'пометить на удаление', onClick: e => e.stopPropagation(),
+              onChange: () => toggleMark(key) }) : null
           ]
         }),
         show ? jsx('div', { children: kids }) : null
@@ -214,10 +249,15 @@ function Node({ n, depth, open, setOpen, filter, sel, pick }) {
     })
   }
   if (filter && !hit) return null
-  return jsx('div', {
+  return jsxs('div', {
     className: rowCls, style: rowStyle, 'data-htv': key,
     onClick: () => { haptic('tap'); pick(n) },
-    children: jsx('span', { className: 'htv-nm', style: nmStyle, children: ['📄 ', n.name] })
+    children: [
+      jsx('span', { className: 'htv-nm', style: nmStyle, children: ['📄 ', n.name] }),
+      markOn ? jsx('input', { type: 'checkbox', className: 'htv-mark', checked: markedSet.has(key),
+        title: 'пометить на удаление', onClick: e => e.stopPropagation(),
+        onChange: () => toggleMark(key) }) : null
+    ]
   })
 }
 
@@ -230,11 +270,19 @@ function TreeApp({ open, setOpen }) {
   const [adding, setAdding] = useState(false)                   // строка ввода пути нового харнеса
   const [addPath, setAddPath] = useState('')
   const [addErr, setAddErr] = useState('')
+  const [addDirs, setAddDirs] = useState([])
+  const [addParent, setAddParent] = useState(null)
   const [full, setFull] = useState(() => localStorage.getItem(LS_FULL) === '1')
   const [sel, setSel] = useState(null)              // ключ 'hid/path'
   const [info, setInfo] = useState(null)            // ответ /api/file (содержит h)
   const [view, setView] = useState(null)            // {content,orig,edit,saved} — просмотр/правка файла
+  const [marked, setMarked] = useState(new Set())   // пометка на удаление, ключ 'hid/path'
+  const [delOpen, setDelOpen] = useState(false)     // своя модалка подтверждения (не системная)
+  const [delErr, setDelErr] = useState('')
   const [err, setErr] = useState(false)
+  const errSinceRef = useRef(0)                     // когда сервер перестал отвечать (0 = отвечает)
+  const [startFail, setStartFail] = useState(false) // openExternal не смог — показать команду
+  const [rTick, setRTick] = useState(0)             // пинг перерисовки для порога 6 с
   const [size, setSize] = useState(readSize)        // {w,h} — переживает закрытие (LS_SIZE)
   const [pos, setPos] = useState(null)              // {x,y} — только в текущем открытии; всегда null при старте
   const panelRef = useRef(null)
@@ -248,6 +296,8 @@ function TreeApp({ open, setOpen }) {
   }, [])
   // ---- мост управления /api/ui (design 2026-11-29): внешние команды = клики ----
   const pendingSel = useRef(null)
+  // номер загрузки: ответ устаревшей load() не должен перетирать свежую
+  const loadSeqRef = useRef(0)
   // адаптивная ширина дерева: по самому длинному видимому имени, потолок 25 символов
   const treeBoxRef = useRef(null)
   const [treeW, setTreeW] = useState(null)
@@ -338,6 +388,32 @@ function TreeApp({ open, setOpen }) {
       })
       .catch(() => {})
   }
+  const toggleMark = key => setMarked(s => { const t = new Set(s); t.has(key) ? t.delete(key) : t.add(key); return t })
+  const doDelete = () => {
+    // /api/delete принимает paths внутри одного корня — группируем по харнесу
+    const byH = {}
+    for (const k of marked) { const { hid, path } = splitKey(k); (byH[hid] = byH[hid] || []).push(path) }
+    const entries = Object.entries(byH)
+    Promise.all(entries.map(([hid, paths]) => apiGet(API + '/api/delete', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ h: hid, paths }) })))
+      .then(rs => {
+        const errs = [], delKeys = []
+        entries.forEach(([hid], i) => {
+          const r = rs[i] || {}
+          for (const p of r.deleted || []) delKeys.push(hid + '/' + p)
+          for (const e of r.errors || []) errs.push(e.path + ': ' + e.error)
+        })
+        if (delKeys.length) {
+          setMarked(s => { const t = new Set(s); for (const k of delKeys) t.delete(k); return t })
+          // удалённый открытый файл закрываем, иначе в редакторе висит призрак
+          if (info && delKeys.includes((info.h || 'default') + '/' + info.path)) { setInfo(null); setView(null); setSel(null) }
+          load()
+        }
+        setDelErr(errs.join('; '))
+        if (!errs.length) setDelOpen(false)
+      })
+      .catch(() => setDelErr('сервер недоступен'))
+  }
   const applyCmd = c => {
     if (c.cmd === 'open') setOpen(true)
     else if (c.cmd === 'close') setOpen(false)
@@ -363,9 +439,12 @@ function TreeApp({ open, setOpen }) {
     }
     else if (c.cmd === 'add_harness') {
       if (c.arg) submitAdd(String(c.arg))
-      else { setAdding(true); setAddErr('') }
+      else openBrowse()
     }
-    else if (c.cmd === 'add_close') { setAdding(false); setAddPath(''); setAddErr('') }
+    else if (c.cmd === 'add_close') addCancel()
+    else if (c.cmd === 'add_path') browseCd(String(c.arg || ''))
+    else if (c.cmd === 'add_up') browseUp()
+    else if (c.cmd === 'add_submit') submitAdd(addPath)
     else if (c.cmd === 'pos') {
       if (c.arg === 'auto') setPos(null)
       else if (c.arg) {
@@ -381,6 +460,14 @@ function TreeApp({ open, setOpen }) {
       const w = parseInt(c.arg, 10)
       if (w) setTreeW(Math.max(200, Math.min(w, window.innerWidth - 100)))
     }
+    else if (c.cmd === 'mark' && c.path) {
+      const key = toKey(c.path)
+      setMarked(s => { const t = new Set(s); c.arg === 'off' ? t.delete(key) : t.add(key); return t })
+    }
+    else if (c.cmd === 'unmark_all') setMarked(new Set())
+    else if (c.cmd === 'del') { if (marked.size) { setDelErr(''); setDelOpen(true) } }
+    else if (c.cmd === 'del_yes') doDelete()
+    else if (c.cmd === 'del_no') { setDelOpen(false); setDelErr('') }
   }
   // полллер держит applyCmd первой отрисовки — зовём через ref, иначе
   // save/view в новых командах читают устаревшее замыкание
@@ -450,7 +537,7 @@ function TreeApp({ open, setOpen }) {
       if (window.__HTV_ACTIVE !== tokenRef.current) return
       apiGet(API + '/api/ui/state', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ open, full,
+      body: JSON.stringify({ inst: INST, seq: (rptSeq += 1, localStorage.setItem('htv.rseq', String(rptSeq)), rptSeq), open, full,
         harnessIds: (hRef.current || []).map(x => x.id),
         openDirs: [...new Set(H.flatMap(x => [...x.open].map(bare)))],
         selected: info && info.path ? bare((info.h || 'default') + '/' + info.path) : null,
@@ -459,47 +546,98 @@ function TreeApp({ open, setOpen }) {
         dirty: !!(view && view.content !== view.orig),
         sections_collapsed: (hRef.current || []).filter(x => x.collapsed).map(x => x.id),
         add_open: adding, add_path: addPath, add_err: addErr,
+        marked: [...marked].map(bare), del_open: delOpen, del_err: delErr,
         server_err: err, pos: pos, size: size,
         tree_w: treeW, recent: recentList(), objects: objectStates() })
       }).catch(() => {})
     }, 200)
     return () => clearTimeout(t)
   }, [open, full, H, sel, view, info, treeW, filter, adding,
-      addPath, addErr, err, pos, size])
+      addPath, addErr, err, pos, size, marked, delOpen, delErr])
 
   const load = () => {
-    setErr(false)
+    const ls = ++loadSeqRef.current
     apiGet(API + '/api/harnesses')
-      .then(d => Promise.all((d.harnesses || []).map(h =>
-        apiGet(API + '/api/tree?full=' + (full ? '1' : '0') + '&h=' + encodeURIComponent(h.id))
-          .then(t => {
-            // контракт serve.py: {root: имя, children: […]}; свод и hid проставляем сами
-            const root = { name: h.name, path: '', type: 'dir', hid: h.id, children: t.children || [] }
-            const walk = n => {
-              let dd = 0, ff = 0
-              for (const c of n.children || []) {
-                c.hid = h.id
-                if (c.type === 'dir') { const r = walk(c); dd += r.d + 1; ff += r.f }
-                else { c.size = Number(c.size) || 0; ff += 1 }
+      .then(d => {
+        if (ls !== loadSeqRef.current) return
+        const hs = d.harnesses || []
+        // список и шапки рисуются сразу; деревья подставляются по мере
+        // готовности: один медленный харнес (целая домашняя папка сканируется
+        // минуты) не блокирует остальные — раньше связка Promise.all
+        // оставляла панель пустой навсегда
+        const base = hs.map(h => ({ id: h.id, name: h.name, path: h.path,
+                                     builtin: !!h.builtin, tree: null, files: 0,
+                                     open: new Set([h.id + '/']), collapsed: false }))
+        hRef.current = base
+        setH(base.slice())
+        setErr(false)
+        errSinceRef.current = 0
+        setStats({ harnesses: base.length, files: 0 })
+        hs.forEach(h => {
+          apiGet(API + '/api/tree?full=' + (full ? '1' : '0') + '&h=' + encodeURIComponent(h.id))
+            .then(t => {
+              if (ls !== loadSeqRef.current) return
+              // контракт serve.py: {root: имя, children: […]}; свод и hid проставляем сами
+              const root = { name: h.name, path: '', type: 'dir', hid: h.id, children: t.children || [] }
+              const walk = n => {
+                let dd = 0, ff = 0
+                for (const c of n.children || []) {
+                  c.hid = h.id
+                  if (c.type === 'dir') { const r = walk(c); dd += r.d + 1; ff += r.f }
+                  else { c.size = Number(c.size) || 0; ff += 1 }
+                }
+                n.files = ff
+                return { d: dd, f: ff }
               }
-              n.files = ff
-              return { d: dd, f: ff }
-            }
-            const r = walk(root)
-            return { id: h.id, name: h.name, path: h.path, builtin: !!h.builtin,
-                     tree: root, files: r.f, open: new Set([h.id + '/']), collapsed: false }
-          })
-          .catch(() => ({ id: h.id, name: h.name, path: h.path, builtin: !!h.builtin,
-                          tree: null, files: 0, open: new Set([h.id + '/']), collapsed: false }))
-      )))
-      .then(list => {
-        hRef.current = list
-        setH(list)
-        setStats({ harnesses: list.length, files: list.reduce((s, x) => s + x.files, 0) })
-        if (pendingSel.current) { const p = pendingSel.current; pendingSel.current = null; doSelect(p) }
+              const r = walk(root)
+              const cur = hRef.current || []
+              const i = cur.findIndex(x => x.id === h.id)
+              if (i === -1) return
+              cur[i] = Object.assign({}, cur[i], { tree: root, files: r.f })
+              setH(cur.slice())
+              setStats({ harnesses: cur.length, files: cur.reduce((s, x) => s + x.files, 0) })
+              if (pendingSel.current && splitKey(pendingSel.current).hid === h.id) {
+                const p = pendingSel.current; doSelect(p); pendingSel.current = null
+              }
+            })
+            .catch(() => {})
+        })
       })
-      .catch(() => setErr(true))
+      .catch(() => {
+        if (ls !== loadSeqRef.current) return
+        if (!errSinceRef.current) errSinceRef.current = Date.now()
+        setErr(true)
+      })
   }
+  // автопереподключение: пока сервер не отвечает, пробуем каждые 1.5 с.
+  // Заглушка «не запущен» показывается только после 6 с тишины — окно
+  // планового рестарта сервиса пользователь не видит (запрос 30.11.2026).
+  useEffect(() => {
+    if (!err) return
+    const t = setInterval(load, 1500)
+    // единственный рендер по таймеру порога: через 6.2 с показать Start (Date.now() смотрим в рендере)
+    const t2 = setTimeout(() => setRTick(t => t + 1), 6200)
+    return () => { clearInterval(t); clearTimeout(t2) }
+  }, [err])
+  const startServer = () => {
+    // мини-приложение (AppleScript -> launchctl kickstart): приложение
+    // запускается всегда, в отличие от .command, который зависит от
+    // пользовательского обработчика файлов (30.11: открывался Finder)
+    const u = 'file:///Users/alexandrcherenkov/MyAiWorkspace/harness-tree-viewer/StartHTV.app'
+    const p = Pctx && Pctx.os && Pctx.os.openExternal(u)
+    Promise.resolve(p).then(ok => { if (!ok) setStartFail(true) }).catch(() => setStartFail(true))
+  }
+  // ---- выбор папки харнеса: встроенный менеджер папок прямо в панели ----
+  // (запрос пользователя 30.11.2026: без модалки и без строки ввода —
+  // навигация по файловой системе в правом окне панели)
+  const browseCd = (p) => {
+    apiGet(API + '/api/fsdirs' + (p ? '?path=' + encodeURIComponent(p) : ''))
+      .then(d => { setAddPath(d.path); setAddParent(d.parent || null); setAddDirs(d.dirs || []); setAddErr('') })
+      .catch(() => setAddErr('сервер недоступен'))
+  }
+  const openBrowse = () => { setAddErr(''); setAdding(true); browseCd(null) }
+  const browseUp = () => { if (addParent) browseCd(addParent) }
+  const addCancel = () => { setAdding(false); setAddPath(''); setAddErr(''); setAddDirs([]); setAddParent(null) }
   // добавление харнеса по явному пути: строка ввода в панели (диалог macOS не виден из LaunchAgent)
   const submitAdd = (p) => {
     const path = String(p || '').trim()
@@ -607,7 +745,7 @@ function TreeApp({ open, setOpen }) {
     jsxs('div', { className: 'htv-panel', ref: panelRef, style, onPointerUp: commitSize, children: [
       // строка панели — перетаскивание за неё
       jsxs('div', { className: 'htv-bar', onPointerDown: startDrag, children: [
-        jsx('span', { className: 'htv-title', children: '🗂 Харнес · файлы' }),
+        jsx('span', { className: 'htv-title', children: 'Bunny Harness Manager' }),
         stats ? jsx('span', { className: 'htv-stat',
           children: ' ' + stats.harnesses + ' ' + plural(stats.harnesses, 'харнес', 'харнеса', 'харнесов') +
                     ' · ' + plural(stats.files, 'файл', 'файла', 'файлов') }) : null,
@@ -619,40 +757,42 @@ function TreeApp({ open, setOpen }) {
           jsx('input', { type: 'checkbox', checked: full, onChange: e => setFull(e.target.checked) }),
           'всё дерево'
         ] }),
-        jsx('button', { className: 'htv-btn', type: 'button', title: 'Добавить харнес — указать путь к папке',
-          onClick: () => { setAdding(true); setAddErr('') }, children: '+ харнес' }),
-        jsx('button', { className: 'htv-btn ghost', type: 'button', title: 'Обновить', onClick: load, children: '⟳' }),
+        jsx('button', { className: 'htv-btn neon', type: 'button', title: 'Добавить харнес — указать путь к папке',
+          onClick: openBrowse, children: '+H' }),
         jsx('button', { className: 'htv-btn ghost', type: 'button', title: 'Свернуть в хедер',
           onClick: () => { haptic('tap'); setOpen(false) }, children: '✕' })
       ] }),
       // строка ввода пути нового харнеса — вместо невидимого из LaunchAgent диалога macOS
       adding ? jsxs('div', { className: 'htv-addrow', children: [
-        jsx('input', { className: 'htv-search', style: { width: 'auto' }, autoFocus: true,
-          placeholder: 'путь к папке харнеса, напр. ~/Projects/my-harness', value: addPath,
-          onChange: e => setAddPath(e.target.value),
-          onKeyDown: e => {
-            if (e.key === 'Enter') submitAdd(addPath)
-            else if (e.key === 'Escape') { setAdding(false); setAddPath(''); setAddErr('') }
-          } }),
+        jsx('button', { className: 'htv-btn ghost', type: 'button', disabled: !addParent,
+          title: 'вверх', onClick: browseUp, children: '⬆' }),
+        jsx('span', { className: 'htv-bpath', title: addPath, children: addPath || '…' }),
         addErr ? jsx('span', { className: 'err', children: addErr }) : null,
-        jsx('button', { className: 'htv-btn', type: 'button',
-          onClick: () => submitAdd(addPath), children: 'добавить' }),
+        jsx('button', { className: 'htv-btn', type: 'button', disabled: !addPath,
+          onClick: () => submitAdd(addPath),
+          children: 'добавить ' + (addPath ? addPath.split('/').pop() : 'папку') }),
         jsx('button', { className: 'htv-btn ghost', type: 'button',
-          onClick: () => { setAdding(false); setAddPath(''); setAddErr('') }, children: 'отмена' })
+          onClick: addCancel, children: 'отмена' })
       ] }) : null,
       // тело
       jsxs('div', { className: 'htv-body', children: [
         err && !H.length
-          ? jsx('div', { className: 'htv-ph', style: { flex: 1 }, children: jsxs('div', { className: 'htv-off', children: [
-              'Сервер файлов не запущен. Запустить:',
-              jsx('div', { style: { marginTop: 8 }, children: jsx('code', { children: 'python3 ~/MyAiWorkspace/harness-tree-viewer/serve.py' }) }),
-              jsx('button', { className: 'htv-btn', style: { marginTop: 10 }, type: 'button',
-                onClick: () => navigator.clipboard && navigator.clipboard.writeText('python3 ~/MyAiWorkspace/harness-tree-viewer/serve.py'),
-                children: 'Скопировать команду' })
-            ] }) })
+          ? (Date.now() - errSinceRef.current < 6000
+              ? jsx('div', { className: 'htv-ph', style: { flex: 1 }, children: jsx('div', { className: 'htv-off', children: 'подключаюсь к серверу…' }) })
+              : jsxs('div', { className: 'htv-ph', style: { flex: 1 }, children: [
+                  jsxs('div', { className: 'htv-off', children: [
+                    'Сервер остановлен.',
+                    jsx('button', { className: 'htv-btn', style: { marginTop: 10 }, type: 'button',
+                      onClick: startServer, children: 'Start' })
+                  ] }),
+                  startFail ? jsx('div', { className: 'htv-off', style: { marginTop: 10 }, children: jsxs('code', { children: 'launchctl bootstrap gui/501 ~/Library/LaunchAgents/com.cherenkov.htv.plist' }) }) : null
+                ] }))
           : jsxs('div', { style: { display: 'contents' }, children: [
               jsx('div', { className: 'htv-tree', ref: treeBoxRef, style: treeW ? { width: treeW + 'px' } : undefined,
-                children: H.length ? H.map((h, i) => jsxs('div', { children: [
+                children: adding ? (addDirs || []).map(d => jsx('div', {
+                    className: 'htv-row', style: { paddingLeft: '10px' },
+                    onClick: () => browseCd(d.path), children: '📁 ' + d.name }, d.path))
+                  : H.length ? H.map((h, i) => jsxs('div', { children: [
                   jsxs('div', {
                     className: 'htv-hd',
                     style: { '--hcolor': 'var(--htv-h' + (i % 6 + 1) + ')' },
@@ -669,7 +809,8 @@ function TreeApp({ open, setOpen }) {
                     // корень не рендерим строкой — его роль играет цветная шапка секции
                     ? jsx('div', { children: (h.tree.children || []).map(c => jsx(Node, {
                         n: c, depth: 0, open: h.open,
-                        setOpen: upd => patchH(h.id, x => ({ open: upd(x.open) })), filter: f, sel, pick
+                        setOpen: upd => patchH(h.id, x => ({ open: upd(x.open) })), filter: f, sel, pick,
+                        markOn: !!(view && view.edit), markedSet: marked, toggleMark
                       }, c.hid + '/' + c.path)) }, h.id)
                     : jsx('div', { className: 'htv-empty', style: { padding: 10 }, children: 'нет доступа к папке' }))
                 ] }, h.id))
@@ -682,6 +823,11 @@ function TreeApp({ open, setOpen }) {
                           onChange: e => setView(v => ({ ...v, edit: e.target.checked })) }),
                         'режим редактирования'
                       ] }),
+                      // del — только при активном режиме редактирования (правило пользователя 30.11.2026)
+                      view.edit ? jsx('button', { className: 'htv-btn danger', type: 'button',
+                        title: 'Удалить помеченное (' + marked.size + ')', disabled: marked.size === 0,
+                        onClick: () => { setDelErr(''); setDelOpen(true) },
+                        children: 'del' + (marked.size ? ' ' + marked.size : '') }) : null,
                       view.content !== view.orig ? jsx('span', { className: 'htv-warn', children: '● несохранённые изменения' }) : null,
                       jsx('span', { className: 'htv-spacer' }),
                       view.content !== view.orig && !view.edit
@@ -712,7 +858,20 @@ function TreeApp({ open, setOpen }) {
                       jsx('div', { style: { fontSize: '11.5px', marginTop: 4 }, children: 'содержимое откроется прямо здесь' })
                     ] }) })
             ] })
-      ] })
+      ] }),
+      // своя модалка подтверждения удаления — как строка добавления харнеса, не системная
+      delOpen ? jsxs('div', { className: 'htv-delmask', children: [
+        jsxs('div', { className: 'htv-del', children: [
+          jsx('div', { children: 'Удалить ' + marked.size + ' ' + plural(marked.size, 'файл', 'файла', 'файлов') + '?' }),
+          jsx('ul', { children: [...marked].map(k => jsx('li', { children: k.split('/').pop() }, k)) }),
+          delErr ? jsx('div', { style: { color: 'var(--htv-err)' }, children: delErr }) : null,
+          jsxs('div', { style: { display: 'flex', gap: 8, marginTop: 10 }, children: [
+            jsx('button', { className: 'htv-btn danger', type: 'button', onClick: doDelete, children: 'Удалить' }),
+            jsx('button', { className: 'htv-btn ghost', type: 'button',
+              onClick: () => { setDelOpen(false); setDelErr('') }, children: 'Отмена' })
+          ] })
+        ] })
+      ] }) : null
     ] })
   ] })
 }
@@ -725,12 +884,12 @@ function HeaderChip() {
   useEffect(() => { try { localStorage.setItem(LS_OPEN, open ? '1' : '0') } catch (e) {} }, [open])
   return jsxs('div', { style: { display: 'contents' }, children: [
     jsx(Tip, {
-      label: open ? 'Файлы харнеса — скрыть (Esc)' : 'Файлы харнеса — открыть дерево',
+      label: open ? 'Bunny Harness Manager — скрыть (Esc)' : 'Bunny Harness Manager — открыть дерево',
       children: jsx('button', {
         className: 'htv-chip' + (open ? ' on' : ''),
         type: 'button',
         onClick: () => { haptic('tap'); setOpen(o => !o) },
-        children: '🗂 Харнес'
+        children: 'HM+'
       })
     }),
     jsx(TreeApp, { open, setOpen })
@@ -739,8 +898,9 @@ function HeaderChip() {
 
 export default {
   id: ID,
-  name: 'Harness Files',
+  name: 'Bunny Harness Manager',
   register(ctx) {
+    Pctx = ctx   // нужен для ctx.os.openExternal (кнопка Start в панели)
     // Чип живёт в хедере чата (titleBar.right) и не размонтируется при навигации.
     ctx.register({
       id: 'chip',
@@ -750,3 +910,4 @@ export default {
     })
   }
 }
+// reload-probe 1795990183

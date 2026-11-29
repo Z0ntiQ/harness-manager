@@ -53,8 +53,25 @@ class UiBroker:
             return len(self._queue)
 
     def set_state(self, state):
+        # гейт порядка: репортёр шлёт POST асинхронно, два запроса могут
+        # прийти в обратном порядке и заморозить устаревшее состояние.
+        # Принимается только строго больший seq; без seq — как раньше.
+        # Исключение — новая личность экземпляра (inst): перезагруженный
+        # плагин начинает seq заново, старые ворота заморозили бы панель
+        # до бесконечности (наблюдено 30.11: seq 53 после 117).
         with self._lock:
+            seq = state.get("seq")
+            inst = state.get("inst")
+            if self._state is not None:
+                prev_inst = self._state.get("inst")
+                new_instance = (inst is not None and prev_inst is not None
+                                and inst != prev_inst)
+                if seq is not None and not new_instance:
+                    prev = self._state.get("seq")
+                    if prev is not None and seq <= prev:
+                        return False
             self._state = state
+            return True
 
     def get_state(self):
         with self._lock:
