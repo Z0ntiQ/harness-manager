@@ -62,7 +62,7 @@ aside{width:340px;min-width:280px;background:var(--side);border-right:1px solid 
 .row .chev{transition:transform .12s;stroke:var(--muted)}
 .row.open>.chev{transform:rotate(90deg)}
 .row .name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.row .size{margin-left:auto;color:var(--muted);font-size:11px;font-family:var(--mono)}
+.row .size{margin-left:6px;color:var(--muted);font-size:11px;font-family:var(--mono)}
 .count{color:var(--muted);font-size:12px;padding:6px 8px}
 .hidden{display:none}
 .workspace{flex:1;display:flex;align-items:center;justify-content:center;padding:24px}
@@ -223,13 +223,15 @@ function hideTip(){ clearTimeout(tipTimer); tipTimer = null; $('tip').hidden = t
 document.addEventListener('click', hideTip);
 const RECENT_S = 7 * 86400;  // «недавно» = изменено за последние 7 дней
 
+const countFiles = n => n.type === 'dir' ? (n.children || []).reduce((s, c) => s + countFiles(c), 0) : 1;
+
 function renderNode(node, parentEl){
   const li = document.createElement('li');
   const row = document.createElement('div');
   row.dataset.path = node.path;
   if (node.type === 'dir'){
     row.className = 'row dir';
-    row.innerHTML = ICON.chev + ICON.folder + '<span class="name"></span><span class="size">' + node.children.length + '</span>';
+    row.innerHTML = ICON.chev + ICON.folder + '<span class="name"></span><span class="size">' + plural(countFiles(node), 'файл', 'файла', 'файлов') + '</span>';
     row.querySelector('.name').textContent = node.name;
     const ul = document.createElement('ul');
     ul.classList.add('hidden');
