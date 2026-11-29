@@ -351,8 +351,8 @@ class H(BaseHTTPRequestHandler):
         """Список подпапок для встроенного менеджера выбора папки (read-only).
         path пустой -> домашний каталог. Скрытые и файлы пропускаем, сортировка
         по имени; parent — чтобы кнопка «вверх» не считала на клиенте.
-        q задан -> строгий поиск объекта по полному имени вглубь от path
-        (папки и файлы; запрос пользователя 30.11.2026)."""
+        q задан -> поиск объекта по последовательности символов в имени
+        вглубь от path (папки и файлы; запрос пользователя 30.11.2026)."""
         raw = qs.get('path', [''])[0] or os.path.expanduser('~')
         p = os.path.realpath(os.path.expanduser(raw))
         if not os.path.exists(p):
@@ -377,10 +377,11 @@ class H(BaseHTTPRequestHandler):
                          'dirs': [{'name': n, 'path': os.path.join(p, n)} for n in names]})
 
     def _fssearch(self, root, q):
-        """Строгий поиск по полному имени (q уже lower) вглубь от root.
-        BFS: мелкие срабатывания раньше глубоких; обход ограничен, чтобы один
-        запрос не сканировал весь дом. Скрытые и служебные каталоги пропускаем,
-        Library — данные приложений macOS (миллионы каталогов, вне поиска)."""
+        """Поиск по последовательности символов в имени (q уже lower) вглубь
+        от root. BFS: мелкие срабатывания раньше глубоких; обход ограничен,
+        чтобы один запрос не сканировал весь дом. Скрытые и служебные
+        каталоги пропускаем, Library — данные приложений macOS (миллионы
+        каталогов, вне поиска)."""
         out, truncated = [], False
         visited = 0
         queue = [(root, 0)]
@@ -400,7 +401,10 @@ class H(BaseHTTPRequestHandler):
                             is_dir = e.is_dir()
                         except OSError:
                             continue
-                        if e.name.lower() == q:
+                        # шаблон = часть имени, регистр не важен (правка
+                        # пользователя 30.11.2026: «harness» находит
+                        # «harness-core»; точное имя — тоже совпадение)
+                        if q in e.name.lower():
                             out.append({'name': e.name, 'path': e.path,
                                         'type': 'dir' if is_dir else 'file'})
                             if len(out) >= SEARCH_RESULTS_MAX:

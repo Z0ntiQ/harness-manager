@@ -75,7 +75,7 @@ class TestFsDirs(unittest.TestCase):
 
 
 class TestFsSearch(unittest.TestCase):
-    """Строгий поиск объекта по полному имени вглубь (30.11.2026)."""
+    """Поиск по последовательности символов в имени вглубь (30.11.2026)."""
 
     @classmethod
     def setUpClass(cls):
@@ -114,10 +114,11 @@ class TestFsSearch(unittest.TestCase):
         self.assertEqual(status, 200)
         return {o['name'] for o in body['objects']}, body
 
-    def test_exact_dir_found_deep(self):
+    def test_pattern_finds_deep_dir(self):
         names, body = self._names('target-dir')
-        self.assertEqual(names, {'target-dir'})
-        obj = body['objects'][0]
+        # подстрока: находит и target-dir, и target-dir.txt
+        self.assertEqual(names, {'target-dir', 'target-dir.txt'})
+        obj = [o for o in body['objects'] if o['name'] == 'target-dir'][0]
         self.assertEqual(obj['type'], 'dir')
         self.assertTrue(obj['path'].endswith('deep/sub/target-dir'))
 
@@ -125,12 +126,16 @@ class TestFsSearch(unittest.TestCase):
         names, _ = self._names('target-file.txt')
         self.assertEqual(names, {'target-file.txt'})
 
-    def test_strict_no_partial_match(self):
-        # 'target' — не 'target-dir' и не 'target-file.txt'; только TARGET (регистр)
+    def test_pattern_matches_partial(self):
+        # правка пользователя 30.11.2026: шаблон = часть имени;
+        # 'target' даёт всё, где эта последовательность есть в имени
         names, _ = self._names('target')
-        self.assertEqual(names, {'TARGET'})
+        self.assertEqual(names, {'TARGET', 'target-dir', 'target-dir.txt',
+                                 'target-file.txt'})
 
     def test_hidden_dirs_not_walked(self):
+        # скрытые каталоги вне обхода: hidden-target лежит в .hidden — не найдётся,
+        # но сам .hidden как каталог тоже не отдаётся
         names, _ = self._names('hidden-target')
         self.assertEqual(names, set())
 

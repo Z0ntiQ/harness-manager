@@ -659,8 +659,8 @@ function TreeApp({ open, setOpen }) {
       .then(d => { setAddPath(d.path); setAddParent(d.parent || null); setAddDirs(d.dirs || []); setAddErr('') })
       .catch(() => setAddErr('сервер недоступен'))
   }
-  // строгий поиск объекта по полному имени вглубь от текущей папки
-  // (запрос пользователя 30.11.2026): папки и файлы, совпадение точное
+  // поиск объекта по последовательности символов в имени вглубь от текущей
+  // папки (правка пользователя 30.11.2026): папки и файлы
   const browseSearch = (term) => {
     const u = API + '/api/fsdirs' + (addPath ? '?path=' + encodeURIComponent(addPath) : '') +
       '&q=' + encodeURIComponent(term)
@@ -835,7 +835,7 @@ function TreeApp({ open, setOpen }) {
                     ' · ' + plural(stats.files, 'файл', 'файла', 'файлов') }) : null,
         err ? jsx('span', { className: 'htv-stat', children: ' · сервер недоступен' }) : null,
         jsx('span', { className: 'htv-spacer' }),
-        jsx('input', { className: 'htv-search', placeholder: adding ? 'строгий поиск имени…' : 'фильтр по имени…', value: filter,
+        jsx('input', { className: 'htv-search', placeholder: adding ? 'часть имени — поиск вглубь…' : 'фильтр по имени…', value: filter,
           onChange: e => setFilter(e.target.value), onPointerDown: e => e.stopPropagation() }),
         jsxs('label', { className: 'htv-lbl', children: [
           jsx('input', { type: 'checkbox', checked: full, onChange: e => setFull(e.target.checked) }),
