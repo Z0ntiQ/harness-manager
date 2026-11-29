@@ -1,4 +1,6 @@
 import { haptic, Tip } from '@hermes/plugin-sdk'
+import { useEffect, useState } from 'react'
+import { jsx } from 'react/jsx-runtime'
 
 // harness-files — панель файлов харнесов в чат-окне Hermes Desktop.
 // Источник данных — serve.py (127.0.0.1:8791): /api/harnesses, /api/tree?h=,
@@ -34,9 +36,14 @@ const CSS = `
   color:var(--htv-fg);background:var(--htv-bg);
   display:flex;flex-direction:column;min-height:0;height:100%}
 .htv-root button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
-/* панель = глобальное окно виджета: тонкая синяя обводка темы + мягкое свечение */
-.htv-panel{display:flex;flex-direction:column;height:100vh;min-height:100vh;
-  box-sizing:border-box;border:1px solid color-mix(in oklab, var(--htv-acc) 55%, transparent);
+/* чип в хедере чата (titleBar.right) — стили из рабочей htm-версии */
+.htv-chip{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 9px;border-radius:7px;
+  border:1px solid transparent;background:transparent;color:var(--htv-mut);font:500 12px/1 inherit;cursor:pointer}
+.htv-chip:hover{background:var(--chrome-action-hover,rgba(128,128,128,.14));color:var(--htv-fg)}
+.htv-chip.on{border-color:var(--htv-acc);color:var(--htv-fg)}
+/* панель = глобальное окно виджета: тонкая синяя обводка темы + мягкое свечение;
+   позиция/размер на хосте инлайн (fixed, по центру, под хедером) */
+.htv-panel{display:flex;flex-direction:column;height:100%;box-sizing:border-box;border:1px solid color-mix(in oklab, var(--htv-acc) 55%, transparent);
   border-radius:10px;overflow:hidden;background:var(--htv-bg);
   box-shadow:0 0 0 3px color-mix(in oklab, var(--htv-acc) 10%, transparent)}
 .htv-bar{display:flex;align-items:center;gap:8px;padding:8px 10px;
@@ -600,28 +607,35 @@ function renderTreeInto() {
   report()
 }
 
-// ---- регистрация ----
-if (hermes?.register) {
-  host = document.createElement('div')
-  host.style.cssText = 'position:fixed;left:-9999px;top:0;width:1100px;height:700px'
-  document.body.appendChild(host)
-  hermes.register({
-    id: 'harness-files',
-    name: 'Harness files',
-    icon: 'folder-tree',
-    panel: host,
-    placement: 'right',
-    defaultOpen: false,
-    css: CSS,
-    onToggle: (open) => {
-      try { localStorage.setItem(LS_SIDEBAR, open ? '1' : '0') } catch (e) {}
-    },
-  })
-
-  load().then(render).catch(() => {
-    host.innerHTML = '<div style="padding:20px;font:13px sans-serif;color:#888">' +
-      'Панель не отвечает. Проверь: <code>launchctl kickstart -k gui/$(id -u)/com.cherenkov.htv</code></div>'
-  })
-  setInterval(poll, POLL)
-  window.addEventListener('resize', () => { applyTreeWidth() })
+// ---- панель: создаётся при загрузке модуля, чип только показывает ----
+// load() идёт сразу — state-репорт жив даже при закрытой панели
+// (гейт ранящей версии: поле harnessIds в GET /api/ui/state).
+function injectCss() {
+  // id htv-style: ПЕРЕЗАПИСЫВАЕТСЯ при каждой загрузке модуля — флаг-защита
+  // на window ломает горячую перезагрузку (скилл, баг 29.11.2026)
+  let s = document.getElementById('htv-style')
+  if (!s) {
+    s = document.createElement('style')
+    s.id = 'htv-style'
+    document.head.appendChild(s)
+  }
+  s.textContent = CSS
 }
+injectCss()
+
+host = document.createElement('div')
+host.className = 'htv-panel'
+host.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);top:44px;' +
+  'width:min(1100px,calc(100vw - 24px));height:calc(100vh - 56px);z-index:1200;display:none'
+document.body.appendChild(host)
+try { if (localStorage.getItem(LS_SIDEBAR) === '1') host.style.display = '' } catch (e) {}
+
+load().then(() => {
+  render()
+  if (host.style.display !== 'none') applyTreeWidth()
+}).catch(() => {
+  host.innerHTML = '<div style="padding:20px;font:13px sans-serif;color:#888">' +
+    'Панель не отвечает. Проверь: <code>launchctl kickstart -k gui/$(id -u)/com.cherenkov.htv</code></div>'
+})
+setInterval(poll, POLL)
+window.addEventListener('resize', () => { applyTreeWidth() })
