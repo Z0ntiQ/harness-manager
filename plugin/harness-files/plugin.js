@@ -60,6 +60,10 @@ const CSS = `
 .htv-row{display:flex;align-items:center;gap:6px;padding:3px 10px;cursor:pointer;white-space:nowrap;border-radius:0}
 .htv-row:hover{background:var(--chrome-action-hover,rgba(128,128,128,.12))}
 .htv-row.sel{background:color-mix(in srgb,var(--htv-acc) 22%,transparent)}
+.htv-row.recent .htv-nm{color:var(--htv-ok)}
+.htv-tip{position:fixed;z-index:10000;background:var(--htv-code);color:var(--htv-code-fg);
+  border-radius:5px;padding:3px 8px;font-size:11px;pointer-events:none;
+  white-space:nowrap;box-shadow:0 2px 10px rgba(0,0,0,.5)}
 .htv-arw{display:inline-block;width:10px;font-size:9px;color:var(--htv-mut);transition:transform .12s}
 .htv-arw.op{transform:rotate(90deg)}
 .htv-nm{font:400 12.5px/1.5 inherit}
@@ -120,10 +124,32 @@ function readSize() {
   return { w: DEF_W, h: DEF_H }
 }
 
+// ---- недавно изменённые + подсказка с датой (29.11.2026) ----
+const RECENT_S = 7 * 86400
+let tipTimer = null, tipEl = null
+const fmtDate = m => new Date(m * 1000).toLocaleString('ru-RU',
+  { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+const isRecent = n => n.mtime && Date.now() / 1000 - n.mtime < RECENT_S
+function hoverOn(el, n) {
+  hoverOff()
+  tipTimer = setTimeout(() => {
+    tipEl = jsx('div', { className: 'htv-tip', children: 'изменён: ' + fmtDate(n.mtime) })
+    document.body.appendChild(tipEl)
+    const r = el.getBoundingClientRect()
+    tipEl.style.left = Math.max(8, Math.min(r.right + 8, innerWidth - tipEl.offsetWidth - 8)) + 'px'
+    tipEl.style.top = Math.max(8, r.top + (r.height - tipEl.offsetHeight) / 2) + 'px'
+  }, 2000)
+}
+function hoverOff() {
+  clearTimeout(tipTimer); tipTimer = null
+  if (tipEl) { tipEl.remove(); tipEl = null }
+}
+document.addEventListener('click', hoverOff)
+
 // ---- дерево ----
 function Node({ n, depth, open, setOpen, filter, sel, pick }) {
   const hit = filter && n.name.toLowerCase().includes(filter)
-  const rowCls = 'htv-row' + (sel === n.path ? ' sel' : '')
+  const rowCls = 'htv-row' + (sel === n.path ? ' sel' : '') + (isRecent(n) ? ' recent' : '')
   const pad = { paddingLeft: 10 + depth * 14 + 'px' }
   if (n.type === 'dir') {
     const op = open.has(n.path)
@@ -136,6 +162,7 @@ function Node({ n, depth, open, setOpen, filter, sel, pick }) {
       children: [
         jsxs('div', {
           className: rowCls, style: pad,
+          onMouseEnter: e => hoverOn(e.currentTarget, n), onMouseLeave: hoverOff,
           onClick: () => { haptic('tap'); setOpen(s => { const t = new Set(s); t.has(n.path) ? t.delete(n.path) : t.add(n.path); return t }) },
           children: [
             jsx('span', { className: 'htv-arw' + (show && !filter ? ' op' : ''), children: '▶' }),
@@ -150,6 +177,7 @@ function Node({ n, depth, open, setOpen, filter, sel, pick }) {
   if (filter && !hit) return null
   return jsx('div', {
     className: rowCls, style: pad,
+    onMouseEnter: e => hoverOn(e.currentTarget, n), onMouseLeave: hoverOff,
     onClick: () => { haptic('tap'); pick(n) },
     children: jsxs('span', { className: 'htv-nm', children: ['📄 ', n.name] })
   })
