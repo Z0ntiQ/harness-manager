@@ -607,6 +607,52 @@ function renderTreeInto() {
   report()
 }
 
+// ---- контракт плагина: default export + чип в titleBar.right ----
+// (references/desktop-plugin.md; DOM-панель живёт внутри как plain-поддерево)
+function HeaderChip() {
+  const [open, setOpen] = useState(() => {
+    try { return localStorage.getItem(LS_SIDEBAR) === '1' } catch (e) { return false }
+  })
+  useEffect(() => {
+    try { localStorage.setItem(LS_SIDEBAR, open ? '1' : '0') } catch (e) {}
+    if (host) host.style.display = open ? '' : 'none'
+    if (open) applyTreeWidth()
+  }, [open])
+  useEffect(() => {
+    // Esc: не трогать несохранённую правку; затем закрыть файл; потом панель
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return
+      if (dirty) return
+      if (view) { view = null; dirty = false; render() } else setOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+  return jsx(Tip, {
+    label: open ? 'Файлы харнеса — скрыть (Esc)' : 'Файлы харнеса — открыть дерево',
+    children: jsx('button', {
+      className: 'htv-chip' + (open ? ' on' : ''),
+      type: 'button',
+      onClick: () => { haptic('tap'); setOpen((o) => !o) },
+      children: '🗂 Харнес',
+    }),
+  })
+}
+
+export default {
+  id: 'harness-files',
+  name: 'Harness Files',
+  register(ctx) {
+    // Чип живёт в хедере чата (titleBar.right) и не размонтируется при навигации.
+    ctx.register({
+      id: 'chip',
+      area: 'titleBar.right',
+      order: 140,
+      render: () => jsx(HeaderChip, {}),
+    })
+  },
+}
+
 // ---- панель: создаётся при загрузке модуля, чип только показывает ----
 // load() идёт сразу — state-репорт жив даже при закрытой панели
 // (гейт ранящей версии: поле harnessIds в GET /api/ui/state).
