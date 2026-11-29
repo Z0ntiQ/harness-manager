@@ -57,6 +57,11 @@ const CSS = `
 .htv-search{height:26px;width:200px;border-radius:7px;border:1px solid var(--htv-line);background:transparent;
   color:var(--htv-fg);padding:0 8px;font:400 12px/1 inherit;outline:none}
 .htv-search:focus{border-color:var(--htv-acc)}
+/* строка добавления харнеса — вместо нативного диалога (он не показывается из LaunchAgent) */
+.htv-addrow{display:flex;align-items:center;gap:8px;padding:0 12px;height:36px;flex:none;
+  border-bottom:1px solid var(--htv-line);background:color-mix(in srgb,var(--htv-acc) 6%,transparent)}
+.htv-addrow input{flex:1;min-width:0}
+.htv-addrow .err{color:var(--htv-warn);font:400 11px/1 inherit;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .htv-lbl{display:inline-flex;align-items:center;gap:6px;font:400 12px/1 inherit;color:var(--htv-mut);cursor:pointer;user-select:none}
 .htv-btn{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:7px;
   border:1px solid var(--htv-line);background:transparent;color:var(--htv-fg);font:500 12px/1 inherit;cursor:pointer}
@@ -222,6 +227,9 @@ function TreeApp({ open, setOpen }) {
   const [H, setH] = useState([])
   const [stats, setStats] = useState(null)
   const [filter, setFilter] = useState('')
+  const [adding, setAdding] = useState(false)                   // строка ввода пути нового харнеса
+  const [addPath, setAddPath] = useState('')
+  const [addErr, setAddErr] = useState('')
   const [full, setFull] = useState(() => localStorage.getItem(LS_FULL) === '1')
   const [sel, setSel] = useState(null)              // ключ 'hid/path'
   const [info, setInfo] = useState(null)            // ответ /api/file (содержит h)
@@ -340,7 +348,7 @@ function TreeApp({ open, setOpen }) {
       if (h) patchH(hid, { open: new Set([...h.open].filter(k => k !== key)) })
     }
     else if (c.cmd === 'select' && c.path) doSelect(toKey(c.path))
-    else if (c.cmd === 'close_file') { setView(null); setSel(null) }
+    else if (c.cmd === 'close_file') { setInfo(null); setView(null); setSel(null) }
     else if (c.cmd === 'reload') reloadSel()
     else if (c.cmd === 'tree_reload') load()
     else if (c.cmd === 'full') setFull(c.arg === 'on')
@@ -353,16 +361,42 @@ function TreeApp({ open, setOpen }) {
       const h = (hRef.current || []).find(x => x.id === c.arg)
       if (h) patchH(h.id, { collapsed: !h.collapsed })
     }
+    else if (c.cmd === 'add_harness') {
+      if (c.arg) submitAdd(String(c.arg))
+      else { setAdding(true); setAddErr('') }
+    }
+    else if (c.cmd === 'add_close') { setAdding(false); setAddPath(''); setAddErr('') }
+    else if (c.cmd === 'pos') {
+      if (c.arg === 'auto') setPos(null)
+      else if (c.arg) {
+        const m = String(c.arg).match(/^(-?\d+)\s*,\s*(-?\d+)$/)
+        if (m) setPos({ x: Math.max(8, +m[1]), y: Math.max(8, +m[2]) })
+      }
+    }
+    else if (c.cmd === 'size' && c.arg) {
+      const m = String(c.arg).match(/^(\d+)\s*,\s*(\d+)$/)
+      if (m) setSize({ w: Math.max(480, +m[1]), h: Math.max(300, +m[2]) })
+    }
+    else if (c.cmd === 'treew' && c.arg) {
+      const w = parseInt(c.arg, 10)
+      if (w) setTreeW(Math.max(200, Math.min(w, window.innerWidth - 100)))
+    }
   }
   // полллер держит applyCmd первой отрисовки — зовём через ref, иначе
   // save/view в новых командах читают устаревшее замыкание
   const applyCmdRef = useRef(null)
   useEffect(() => { applyCmdRef.current = applyCmd })
+  // одиночный экземпляр: после hot-reload старый экземпляр не должен есть очередь
+  // команд и портить репорт — активен только последний смонтированный
+  const tokenRef = useRef(null)
+  useEffect(() => { const my = {}; tokenRef.current = my; window.__HTV_ACTIVE = my }, [])
   // поллер: 300 мс; сетевые ошибки тишины (сервер лёг — не спамим)
   useEffect(() => {
     let stop = false, busy = false
+    const my = tokenRef.current
     const tick = () => {
       if (stop || busy) return
+      if (window.__HTV_ACTIVE !== my) { stop = true; clearInterval(iv); return }
       busy = true
       apiGet(API + '/api/ui/next')
         .then(c => { busy = false; if (!stop && c && c.cmd && applyCmdRef.current) applyCmdRef.current(c) })
@@ -412,7 +446,9 @@ function TreeApp({ open, setOpen }) {
   // репортёр: debounce 200 мс после любого изменения состояния;
   // harnessIds — гейт ранящей версии (GET /api/ui/state)
   useEffect(() => {
-    const t = setTimeout(() => apiGet(API + '/api/ui/state', {
+    const t = setTimeout(() => {
+      if (window.__HTV_ACTIVE !== tokenRef.current) return
+      apiGet(API + '/api/ui/state', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ open, full,
         harnessIds: (hRef.current || []).map(x => x.id),
@@ -422,10 +458,14 @@ function TreeApp({ open, setOpen }) {
         edit: !!(view && view.edit),
         dirty: !!(view && view.content !== view.orig),
         sections_collapsed: (hRef.current || []).filter(x => x.collapsed).map(x => x.id),
+        add_open: adding, add_path: addPath, add_err: addErr,
+        server_err: err, pos: pos, size: size,
         tree_w: treeW, recent: recentList(), objects: objectStates() })
-    }).catch(() => {}), 200)
+      }).catch(() => {})
+    }, 200)
     return () => clearTimeout(t)
-  }, [open, full, H, sel, view, info, treeW, filter])
+  }, [open, full, H, sel, view, info, treeW, filter, adding,
+      addPath, addErr, err, pos, size])
 
   const load = () => {
     setErr(false)
@@ -460,11 +500,18 @@ function TreeApp({ open, setOpen }) {
       })
       .catch(() => setErr(true))
   }
-  // кнопка «+ харнес»: сервер открывает нативный выбор папки и возвращает новый корень
-  const addHarness = () => {
-    apiGet(API + '/api/harnesses/pick', { method: 'POST' })
-      .then(d => { if (d && d.harness) load() })
-      .catch(() => {})
+  // добавление харнеса по явному пути: строка ввода в панели (диалог macOS не виден из LaunchAgent)
+  const submitAdd = (p) => {
+    const path = String(p || '').trim()
+    if (!path) { setAddErr('укажи путь к папке'); return }
+    apiGet(API + '/api/harnesses/add', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path }) })
+      .then(d => {
+        if (d && d.harness) { setAdding(false); setAddPath(''); setAddErr(''); load() }
+        else setAddErr((d && d.error) || 'ошибка добавления')
+      })
+      .catch(() => setAddErr('сервер недоступен'))
   }
   useEffect(() => { if (open) load() }, [full, open])
   useEffect(() => { try { localStorage.setItem(LS_FULL, full ? '1' : '0') } catch (e) {} }, [full])
@@ -572,12 +619,27 @@ function TreeApp({ open, setOpen }) {
           jsx('input', { type: 'checkbox', checked: full, onChange: e => setFull(e.target.checked) }),
           'всё дерево'
         ] }),
-        jsx('button', { className: 'htv-btn', type: 'button', title: 'Добавить харнес — выбрать папку',
-          onClick: addHarness, children: '+ харнес' }),
+        jsx('button', { className: 'htv-btn', type: 'button', title: 'Добавить харнес — указать путь к папке',
+          onClick: () => { setAdding(true); setAddErr('') }, children: '+ харнес' }),
         jsx('button', { className: 'htv-btn ghost', type: 'button', title: 'Обновить', onClick: load, children: '⟳' }),
         jsx('button', { className: 'htv-btn ghost', type: 'button', title: 'Свернуть в хедер',
           onClick: () => { haptic('tap'); setOpen(false) }, children: '✕' })
       ] }),
+      // строка ввода пути нового харнеса — вместо невидимого из LaunchAgent диалога macOS
+      adding ? jsxs('div', { className: 'htv-addrow', children: [
+        jsx('input', { className: 'htv-search', style: { width: 'auto' }, autoFocus: true,
+          placeholder: 'путь к папке харнеса, напр. ~/Projects/my-harness', value: addPath,
+          onChange: e => setAddPath(e.target.value),
+          onKeyDown: e => {
+            if (e.key === 'Enter') submitAdd(addPath)
+            else if (e.key === 'Escape') { setAdding(false); setAddPath(''); setAddErr('') }
+          } }),
+        addErr ? jsx('span', { className: 'err', children: addErr }) : null,
+        jsx('button', { className: 'htv-btn', type: 'button',
+          onClick: () => submitAdd(addPath), children: 'добавить' }),
+        jsx('button', { className: 'htv-btn ghost', type: 'button',
+          onClick: () => { setAdding(false); setAddPath(''); setAddErr('') }, children: 'отмена' })
+      ] }) : null,
       // тело
       jsxs('div', { className: 'htv-body', children: [
         err && !H.length

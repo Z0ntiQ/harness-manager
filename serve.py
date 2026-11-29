@@ -35,7 +35,7 @@ from harness_registry import HarnessRegistry
 # команды панели — тот же whitelist, что валидируется до put (design 2026-11-29)
 UI_CMDS = {'open', 'close', 'expand', 'collapse', 'select', 'close_file', 'full',
            'reload', 'tree_reload', 'filter', 'edit', 'content', 'save', 'revert',
-           'section'}
+           'section', 'add_harness', 'add_close', 'pos', 'size', 'treew'}
 _ui = UiBroker()
 
 ROOT = os.path.realpath(
@@ -89,7 +89,9 @@ def pick_folder():
     try:
         r = subprocess.run(
             ['osascript', '-e',
-             'POSIX path of (choose folder with prompt "Папка харнеса")'],
+             'tell application "Finder" to activate\n'
+             'tell application "Finder" to POSIX path of '
+             '(choose folder with prompt "Папка харнеса")'],
             capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.TimeoutExpired):
         return None

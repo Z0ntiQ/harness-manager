@@ -103,6 +103,13 @@ class TestUiHttpEndpoints(unittest.TestCase):
             {'cmd': 'revert'},
             {'cmd': 'tree_reload'},
             {'cmd': 'section', 'arg': 'default'},
+            {'cmd': 'add_harness', 'arg': '/tmp/some-dir'},
+            {'cmd': 'add_harness'},
+            {'cmd': 'add_close'},
+            {'cmd': 'pos', 'arg': '100,100'},
+            {'cmd': 'pos', 'arg': 'auto'},
+            {'cmd': 'size', 'arg': '900,600'},
+            {'cmd': 'treew', 'arg': '400'},
         ]
         for payload in cases:
             status, body = self._post_json('/api/ui', payload)
@@ -114,7 +121,10 @@ class TestUiHttpEndpoints(unittest.TestCase):
     def test_state_passes_control_fields(self):
         """Репорт проходит поля наблюдения элементов 11-15 без изменений."""
         payload = {'open': True, 'filter': 'README', 'edit': True, 'dirty': True,
-                   'sections_collapsed': ['default'], 'harnessIds': ['default']}
+                   'sections_collapsed': ['default'], 'harnessIds': ['default'],
+                   'pos': {'x': 120, 'y': 80}, 'size': {'w': 900, 'h': 600},
+                   'add_open': True, 'add_path': '/tmp/x', 'add_err': 'нет',
+                   'server_err': False, 'tree_w': 350}
         status, _ = self._post_json('/api/ui/state', payload)
         self.assertEqual(status, 200)
         status, got = self._get('/api/ui/state')
@@ -122,6 +132,11 @@ class TestUiHttpEndpoints(unittest.TestCase):
         self.assertTrue(got.get('edit'))
         self.assertTrue(got.get('dirty'))
         self.assertEqual(got.get('sections_collapsed'), ['default'])
+        self.assertEqual(got.get('pos'), {'x': 120, 'y': 80})
+        self.assertEqual(got.get('size'), {'w': 900, 'h': 600})
+        self.assertTrue(got.get('add_open'))
+        self.assertEqual(got.get('add_path'), '/tmp/x')
+        self.assertEqual(got.get('tree_w'), 350)
 
     def test_post_command_then_next_returns_it(self):
         """POST /api/ui with valid cmd -> 200 accepted; GET /api/ui/next returns the command."""
