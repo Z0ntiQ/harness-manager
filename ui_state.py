@@ -1,3 +1,4 @@
+import os
 import threading
 import time
 from collections import deque
@@ -6,6 +7,18 @@ from collections import deque
 # команду при put до выборки — наблюдались «пропавшие» переходы в матрице).
 QUEUE_MAX = 20
 CMD_TTL = 5.0
+
+
+def _log(ev, cmd):
+    """Мостовой лог для отладки «пропавших» команд: путь в HTV_BRIDGE_LOG."""
+    p = os.environ.get("HTV_BRIDGE_LOG")
+    if not p:
+        return
+    try:
+        with open(p, "a") as f:
+            f.write("%.3f %s %s\n" % (time.time(), ev, cmd))
+    except OSError:
+        pass
 
 
 class UiBroker:
@@ -18,7 +31,9 @@ class UiBroker:
         with self._lock:
             self._queue.append((cmd, time.monotonic()))
             while len(self._queue) > QUEUE_MAX:
-                self._queue.popleft()
+                dropped = self._queue.popleft()
+                _log("drop_overflow", dropped[0])
+            _log("put", cmd)
 
     def take(self, now):
         with self._lock:
@@ -26,8 +41,10 @@ class UiBroker:
                 cmd, ts = self._queue[0]
                 if (now - ts) > CMD_TTL:
                     self._queue.popleft()  # просроченная команда не исполняется
+                    _log("drop_ttl", cmd)
                     continue
                 self._queue.popleft()
+                _log("take", cmd)
                 return cmd
             return None
 
