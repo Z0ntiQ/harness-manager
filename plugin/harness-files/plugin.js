@@ -60,13 +60,12 @@ const CSS = `
 .htv-row{display:flex;align-items:center;gap:6px;padding:3px 10px;cursor:pointer;white-space:nowrap;border-radius:0}
 .htv-row:hover{background:var(--chrome-action-hover,rgba(128,128,128,.12))}
 .htv-row.sel{background:color-mix(in srgb,var(--htv-acc) 22%,transparent)}
-.htv-row.recent .htv-nm{color:var(--htv-ok)}
-/* Рамка-луч вокруг недавних папок: зацикленный блик по периметру (29.11.2026). */
+/* Рамка-луч вокруг недавних папок: яркость гаснет вместе со свежестью (--htv-beam-o). */
 @property --htv-beam-a{syntax:'<angle>';initial-value:0deg;inherits:false}
 .htv-row.dir.recent{position:relative}
 .htv-row.dir.recent::after{
   content:'';position:absolute;inset:0;border-radius:4px;pointer-events:none;
-  padding:1px;
+  padding:1px;opacity:var(--htv-beam-o,1);
   background:conic-gradient(from var(--htv-beam-a),
     transparent 0 240deg,
     color-mix(in srgb,var(--htv-ok) 25%,transparent) 275deg,
@@ -146,11 +145,10 @@ function readSize() {
 }
 
 // ---- недавно изменённые + подсказка с датой (29.11.2026) ----
-const RECENT_S = 7 * 86400
+const RECENT_S = 2 * 3600
 let tipTimer = null, tipEl = null
 const fmtDate = m => new Date(m * 1000).toLocaleString('ru-RU',
   { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
-const isRecent = n => n.mtime && Date.now() / 1000 - n.mtime < RECENT_S
 /* Русская форма множественного числа: 1 файл, 2 файла, 5 файлов (29.11.2026). */
 const plural = (n, one, few, many) => {
   const m10 = n % 10, m100 = n % 100
@@ -178,9 +176,18 @@ document.addEventListener('click', hoverOff)
 // ---- дерево ----
 function Node({ n, depth, open, setOpen, filter, sel, pick }) {
   const hit = filter && n.name.toLowerCase().includes(filter)
+  // градиент свежести (правило пользователя 30.11.2026): 0 мин -> жёлто-зелёное свечение,
+  // 2 ч -> тусклый зелёный, дальше обычный цвет
+  const age = n.mtime ? Date.now() / 1000 - n.mtime : 1e12
+  const t = Math.max(0, 1 - age / RECENT_S)
   const rowCls = 'htv-row' + (n.type === 'dir' ? ' dir' : '')
-    + (sel === n.path ? ' sel' : '') + (isRecent(n) ? ' recent' : '')
+    + (sel === n.path ? ' sel' : '') + (t > 0 ? ' recent' : '')
   const pad = { paddingLeft: 10 + depth * 14 + 'px' }
+  const rowStyle = t > 0 ? Object.assign({}, pad, { '--htv-beam-o': t.toFixed(2) }) : pad
+  const nmStyle = t > 0 ? {
+    color: `color-mix(in srgb, #c8e94f ${Math.round(t * 100)}%, #1e6b40)`,
+    textShadow: t > 0.12 ? `0 0 ${Math.round(2 + 7 * t)}px rgba(200,233,79,${(0.55 * t).toFixed(2)})` : 'none'
+  } : undefined
   if (n.type === 'dir') {
     const op = open.has(n.path)
     // kids уже отсортированы сервером (папки первыми, имена по алфавиту).
@@ -191,12 +198,12 @@ function Node({ n, depth, open, setOpen, filter, sel, pick }) {
     return jsxs('div', {
       children: [
         jsxs('div', {
-          className: rowCls, style: pad, 'data-htv': n.path,
+          className: rowCls, style: rowStyle, 'data-htv': n.path,
           onMouseEnter: e => hoverOn(e.currentTarget, n), onMouseLeave: hoverOff,
           onClick: () => { haptic('tap'); setOpen(s => { const t = new Set(s); t.has(n.path) ? t.delete(n.path) : t.add(n.path); return t }) },
           children: [
             jsx('span', { className: 'htv-arw' + (show && !filter ? ' op' : ''), children: '▶' }),
-            jsx('span', { className: 'htv-nm dir', children: '📁 ' + n.name }),
+            jsx('span', { className: 'htv-nm dir', style: nmStyle, children: '📁 ' + n.name }),
             jsx('span', { className: 'htv-cnt', children: plural(n.files || 0, 'файл', 'файла', 'файлов') })
           ]
         }),
@@ -206,10 +213,10 @@ function Node({ n, depth, open, setOpen, filter, sel, pick }) {
   }
   if (filter && !hit) return null
   return jsx('div', {
-    className: rowCls, style: pad, 'data-htv': n.path,
+    className: rowCls, style: rowStyle, 'data-htv': n.path,
     onMouseEnter: e => hoverOn(e.currentTarget, n), onMouseLeave: hoverOff,
     onClick: () => { haptic('tap'); pick(n) },
-    children: jsxs('span', { className: 'htv-nm', children: ['📄 ', n.name] })
+    children: jsx('span', { className: 'htv-nm', style: nmStyle, children: ['📄 ', n.name] })
   })
 }
 
@@ -229,6 +236,11 @@ function TreeApp({ open, setOpen }) {
   const panelRef = useRef(null)
   const dragRef = useRef(null)
 
+  // градиент гаснет по-настоящему: переоценка свежести раз в минуту
+  useEffect(() => {
+    const iv = setInterval(() => setTree(t => (t ? { ...t } : t)), 60000)
+    return () => clearInterval(iv)
+  }, [])
   // ---- мост управления /api/ui (design 2026-11-29): внешние команды = клики ----
   const treeRef = useRef(null), pendingSel = useRef(null)
   // адаптивная ширина дерева: по самому длинному видимому имени, потолок 25 символов
@@ -333,12 +345,26 @@ function TreeApp({ open, setOpen }) {
     walk(t)
     return out
   }
+  // список свежих объектов для проверки градиента: path -> t (1 только что, 0 на границе 2 ч)
+  const recentList = () => {
+    if (!treeRef.current) return []
+    const now = Date.now() / 1000, out = []
+    const walk = n => {
+      for (const c of n.children || []) {
+        if (c.mtime && now - c.mtime < RECENT_S)
+          out.push({ path: c.path, t: +(1 - (now - c.mtime) / RECENT_S).toFixed(2) })
+        if (c.children) walk(c)
+      }
+    }
+    walk(treeRef.current)
+    return out.sort((a, b) => b.t - a.t).slice(0, 12)
+  }
   // репортёр: debounce 200 мс после любого изменения состояния
   useEffect(() => {
     const t = setTimeout(() => apiGet(API + '/api/ui/state', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ open, full, openDirs: [...openDirs], selected: view && info ? info.path : null,
-                             tree_w: treeW, objects: objectStates() })
+                             tree_w: treeW, recent: recentList(), objects: objectStates() })
     }).catch(() => {}), 200)
     return () => clearTimeout(t)
   }, [open, full, openDirs, sel, view, info, treeW])
