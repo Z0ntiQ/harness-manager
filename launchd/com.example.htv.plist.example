@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Запуск serve.py как пользовательской службы macOS (launchd).
+  Замените com.example.htv на свою метку, пути — на свои.
+  Установка: cp этот файл в ~/Library/LaunchAgents/com.example.htv.plist
+  Затем: launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.example.htv.plist
+  Проверка: launchctl print gui/$(id -u)/com.example.htv | grep -E 'state =|pid ='
+  Снять: launchctl bootout gui/$(id -u)/com.example.htv
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.example.htv</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/bin/python3</string>
+        <string>/PATH/TO/harness-tree-viewer/serve.py</string>
+        <string>/PATH/TO/root-of-the-tree</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+    <key>WorkingDirectory</key>
+    <string>/PATH/TO/harness-tree-viewer</string>
+    <key>StandardOutPath</key>
+    <string>/tmp/htv.log</string>
+    <key>StandardErrorPath</key>
+    <string>/tmp/htv.err.log</string>
+</dict>
+</plist>

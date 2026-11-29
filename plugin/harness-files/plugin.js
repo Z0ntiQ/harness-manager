@@ -246,14 +246,19 @@ function TreeApp({ open, setOpen }) {
   }
   const closeView = () => { setInfo(null); setView(null); setSel(null) }
 
+  // textarea срезает завершающий перевод строки файла — возвращаем его,
+  // иначе сохранение меняет конец файла (найдено E2E-тестом 29.11.2026).
+  const keepEol = (next, orig) =>
+    (orig.endsWith('\n') && !next.endsWith('\n')) ? next + '\n' : next;
   const save = () => {
+    const content = keepEol(view.content, view.orig);
     apiGet(API + '/api/save', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: info.path, content: view.content })
+      body: JSON.stringify({ path: info.path, content })
     })
       .then(() => {
-        setView(v => ({ ...v, orig: v.content, saved: 'ok' }))
+        setView(v => ({ ...v, content, orig: content, saved: 'ok' }))
         setTimeout(() => setView(v => (v ? { ...v, saved: null } : v)), 1600)
       })
       .catch(() => setView(v => (v ? { ...v, saved: 'err' } : v)))

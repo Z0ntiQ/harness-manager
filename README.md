@@ -39,6 +39,20 @@ python3 serve.py /путь/к/корню-дерева
 меняется переменной окружения `HTV_PORT`. После запуска откройте
 `http://127.0.0.1:8791/`.
 
+Запуск из терминала живёт, пока жив терминал (или сессия, которая его подняла).
+Для постоянного сервера используй launchd — следующий раздел.
+
+## Автозапуск (macOS, launchd)
+
+1. Скопируй `launchd/com.example.htv.plist.example` в
+   `~/Library/LaunchAgents/com.example.htv.plist`, подставь свои пути.
+2. Поставь службу: `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.example.htv.plist`.
+3. Проверь: `launchctl print gui/$(id -u)/com.example.htv | grep -E 'state =|pid ='`
+   и health-чек: `curl -s http://127.0.0.1:8791/api/tree`.
+
+Служба стартует при входе в систему и поднимается после краша
+(`KeepAlive.SuccessfulExit=false`); намеренная остановка уважается.
+
 ## Режимы
 
 | Режим | Что делает |

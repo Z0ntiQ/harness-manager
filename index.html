@@ -274,12 +274,17 @@ $('btnRevert').onclick = () => {
   $('edit').value = original; setDirty(false);
   $('editToggle').checked = false; setEditUI(false);
 };
+// textarea срезает завершающий перевод строки файла — возвращаем его,
+// иначе сохранение меняет конец файла (найдено E2E-тестом 29.11.2026).
+const keepEol = (next, orig) =>
+  (orig.endsWith('\n') && !next.endsWith('\n')) ? next + '\n' : next;
 $('btnSave').onclick = async () => {
+  const content = keepEol($('edit').value, original);
   const r = await fetch(API + '/api/save', {method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({path: current, content: $('edit').value})});
+    body: JSON.stringify({path: current, content})});
   const data = await r.json();
   if (!r.ok){ toast('Ошибка: ' + (data.error || r.status), 'err'); return; }
-  original = $('edit').value; setDirty(false);
+  original = content; setDirty(false);
   $('mMeta').textContent = fmtSize(data.size);
   $('view').innerHTML = esc(original);
   toast('Сохранено: ' + current, 'ok');
