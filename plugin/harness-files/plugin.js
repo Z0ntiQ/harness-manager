@@ -231,6 +231,9 @@ function TreeApp({ open, setOpen }) {
 
   // ---- мост управления /api/ui (design 2026-11-29): внешние команды = клики ----
   const treeRef = useRef(null), pendingSel = useRef(null)
+  // поллер живёт в замыкании первого рендера — свежие sel/view читаем только через ref
+  const selRef = useRef(null), viewRef = useRef(null)
+  useEffect(() => { selRef.current = sel; viewRef.current = view }, [sel, view])
 
   const expandChain = (path, leaf = true) => setOpenDirs(s => {
     const t = new Set(s); t.add('')
@@ -256,6 +259,19 @@ function TreeApp({ open, setOpen }) {
     if (n && n.type !== 'dir') pick(n)
     scrollToRow(path)
   }
+  // внешняя правка файла: перезапросить открытый файл в модалку;
+  // несохранённую правку пользователя не перетираем
+  const reloadSel = () => {
+    const selNow = selRef.current, viewNow = viewRef.current
+    if (!selNow) return
+    if (viewNow && viewNow.edit && viewNow.content !== viewNow.orig) return
+    apiGet(API + '/api/file?path=' + encodeURIComponent(selNow))
+      .then(d => {
+        setInfo(d)
+        if (d.editable) setView({ content: d.content, orig: d.content, edit: false, saved: null })
+      })
+      .catch(() => {})
+  }
   const applyCmd = c => {
     if (c.cmd === 'open') setOpen(true)
     else if (c.cmd === 'close') setOpen(false)
@@ -263,6 +279,7 @@ function TreeApp({ open, setOpen }) {
     else if (c.cmd === 'collapse' && c.path) setOpenDirs(s => { const t = new Set(s); t.delete(c.path); return t })
     else if (c.cmd === 'select' && c.path) doSelect(c.path)
     else if (c.cmd === 'close_file') { setView(null); setSel(null) }
+    else if (c.cmd === 'reload') reloadSel()
     else if (c.cmd === 'full') setFull(c.arg === 'on')
   }
   // поллер: 300 мс; сетевые ошибки тишины (сервер лёг — не спамим)
@@ -278,11 +295,31 @@ function TreeApp({ open, setOpen }) {
     const iv = setInterval(tick, 300)
     return () => { stop = true; clearInterval(iv) }
   }, [])
+  // карта базовых состояний каждого объекта дерева (решение пользователя 29.11.2026):
+  // папка -> open|closed (по openDirs), файл -> open только если его модалка открыта
+  const objectStates = () => {
+    const t = treeRef.current
+    if (!t) return {}
+    const out = {}
+    const walk = n => {
+      for (const c of n.children || []) {
+        if (c.type === 'dir') {
+          out[c.path] = openDirs.has(c.path) ? 'open' : 'closed'
+          walk(c)
+        } else {
+          out[c.path] = (view && info && info.path === c.path) ? 'open' : 'closed'
+        }
+      }
+    }
+    walk(t)
+    return out
+  }
   // репортёр: debounce 200 мс после любого изменения состояния
   useEffect(() => {
     const t = setTimeout(() => apiGet(API + '/api/ui/state', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ open, full, openDirs: [...openDirs], selected: view && info ? info.path : null })
+      body: JSON.stringify({ open, full, openDirs: [...openDirs], selected: view && info ? info.path : null,
+                             objects: objectStates() })
     }).catch(() => {}), 200)
     return () => clearTimeout(t)
   }, [open, full, openDirs, sel, view, info])

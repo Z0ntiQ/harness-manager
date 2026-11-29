@@ -85,6 +85,14 @@ class TestUiHttpEndpoints(unittest.TestCase):
         finally:
             c.close()
 
+    def test_reload_cmd_accepted(self):
+        """reload is in the whitelist: 200 accepted, queue delivers it."""
+        status, body = self._post_json('/api/ui', {'cmd': 'reload'})
+        self.assertEqual(status, 200)
+        self.assertTrue(body.get('accepted'))
+        status, body = self._get('/api/ui/next')
+        self.assertEqual(body.get('cmd'), 'reload')
+
     def test_post_command_then_next_returns_it(self):
         """POST /api/ui with valid cmd -> 200 accepted; GET /api/ui/next returns the command."""
         # Valid command

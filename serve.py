@@ -24,7 +24,7 @@ from urllib.parse import urlparse, parse_qs, unquote
 from ui_state import UiBroker
 
 # команды панели — тот же whitelist, что валидируется до put (design 2026-11-29)
-UI_CMDS = {'open', 'close', 'expand', 'collapse', 'select', 'close_file', 'full'}
+UI_CMDS = {'open', 'close', 'expand', 'collapse', 'select', 'close_file', 'full', 'reload'}
 _ui = UiBroker()
 
 ROOT = os.path.realpath(

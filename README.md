@@ -29,7 +29,9 @@ python3 serve.py /путь/к/корню-дерева   # по умолчани�
 | GET | `/api/ui/next` | одна активная команда или `{}` |
 | POST/GET | `/api/ui/state` | репорт/чтение состояния панели |
 
-Команды: `open`, `close`, `expand`, `collapse`, `select`, `close_file`, `full` (`arg: "on"|"off"`). `path` — относительный от корня дерева. Неизвестная команда → `400 unknown_cmd`, очередь не тронута.
+Команды: `open`, `close`, `expand`, `collapse`, `select`, `close_file`, `full` (`arg: "on"|"off"`), `reload` (перезагрузить открытый файл в модалку). `path` — относительный от корня дерева. Неизвестная команда → `400 unknown_cmd`, очередь не тронута.
+
+`GET /api/ui/state` отдаёт состояние панели и карту каждого объекта дерева: `objects: {"defaults": "open", "core": "closed", "defaults/README.md": "open", …}` — папка по факту раскрытия, файл по открытой модалке.
 
 ```bash
 curl -X POST http://127.0.0.1:8791/api/ui \
