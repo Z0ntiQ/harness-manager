@@ -37,6 +37,7 @@ from exclude_store import ExcludeStore, norm_rel
 
 # команды панели — тот же whitelist, что валидируется до put (design 2026-11-29)
 UI_CMDS = {'open', 'close', 'expand', 'collapse', 'select', 'close_file', 'full',
+           'dir_only', 'file_only',
            'reload', 'tree_reload', 'filter', 'edit', 'content', 'save', 'revert',
            'section', 'add_harness', 'add_close', 'add_path', 'add_up', 'add_submit',
            'hide', 'unhide', 'hide_show', 'hide_hide', 'unhide_all',

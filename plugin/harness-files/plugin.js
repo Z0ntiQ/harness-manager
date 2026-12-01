@@ -26,6 +26,8 @@ let rptSeq = parseInt(localStorage.getItem('htv.rseq') || '0', 10) || 0
 const INST = Math.random().toString(36).slice(2, 10)
 const LS_OPEN = 'htv.open'
 const LS_FULL = 'htv.full'
+const LS_DIRONLY = 'htv.dironly'    // фильтр: только папки (фича 02.12.2026)
+const LS_FILEONLY = 'htv.fileonly'  // фильтр: только файлы
 const LS_SIZE = 'htv.size'
 const DEF_W = 800
 const DEF_H = 460
@@ -207,7 +209,7 @@ const plural = (n, one, few, many) => {
   return n + ' ' + (m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? few : many)
 }
 // ---- дерево (ключи узлов — hid/path) ----
-function Node({ n, depth, open, setOpen, filter, sel, pick, markOn, markedSet, toggleMark, hideNode }) {
+function Node({ n, depth, open, setOpen, filter, dirOnly, fileOnly, sel, pick, markOn, markedSet, toggleMark, hideNode }) {
   const key = n.hid + '/' + n.path
   // Фильтр (правило пользователя 02.12.2026): остаются только объекты,
   // имя которых НАЧИНАЕТСЯ с введённой последовательности, любая длина от 1.
@@ -232,8 +234,13 @@ function Node({ n, depth, open, setOpen, filter, sel, pick, markOn, markedSet, t
     const op = open.has(key)
     // kids уже отсортированы сервером (папки первыми, имена по алфавиту).
     const kids = (n.children || [])
-      .map(c => jsx(Node, { n: c, depth: depth + 1, open, setOpen, filter, sel, pick,
+      .map(c => jsx(Node, { n: c, depth: depth + 1, open, setOpen, filter, dirOnly, fileOnly, sel, pick,
         markOn, markedSet, toggleMark, hideNode }, c.hid + '/' + c.path))
+    // «только файлы»: строки папок скрыты, обход идёт всегда — файлы
+    // видны плоским списком (фича 02.12.2026).
+    if (fileOnly) {
+      return kids.length ? jsx('div', { children: kids }, key) : null
+    }
     // Предок без совпадения строку не получает — подходящие потомки
     // поднимаются вверх (правило пользователя 02.12.2026: в списке только совпадения).
     if (filter && !hit) {
@@ -262,6 +269,7 @@ function Node({ n, depth, open, setOpen, filter, sel, pick, markOn, markedSet, t
       ]
     })
   }
+  if (dirOnly) return null  // «только папки»: файловые строки скрыты (фича 02.12.2026)
   if (filter && !hit) return null
   return jsxs('div', {
     className: rowCls, style: rowStyle, 'data-htv': key,
@@ -290,6 +298,12 @@ function TreeApp({ open, setOpen }) {
   const [addDirs, setAddDirs] = useState([])
   const [addParent, setAddParent] = useState(null)
   const [full, setFull] = useState(() => localStorage.getItem(LS_FULL) === '1')
+  // «только папки» / «только файлы» — взаимоисключающие (фича пользователя 02.12.2026):
+  // активный снимает второй; ни один не снят — ограничений нет.
+  const [dirOnly, setDirOnlyRaw] = useState(() => localStorage.getItem(LS_DIRONLY) === '1')
+  const [fileOnly, setFileOnlyRaw] = useState(() => localStorage.getItem(LS_FILEONLY) === '1')
+  const setDirOnly = v => { setDirOnlyRaw(v); if (v) setFileOnlyRaw(false) }
+  const setFileOnly = v => { setFileOnlyRaw(v); if (v) setDirOnlyRaw(false) }
   const [sel, setSel] = useState(null)              // ключ 'hid/path'
   const [info, setInfo] = useState(null)            // ответ /api/file (содержит h)
   const [view, setView] = useState(null)            // {content,orig,edit,saved} — просмотр/правка файла
@@ -447,6 +461,8 @@ function TreeApp({ open, setOpen }) {
     else if (c.cmd === 'reload') reloadSel()
     else if (c.cmd === 'tree_reload') load()
     else if (c.cmd === 'full') setFull(c.arg === 'on')
+    else if (c.cmd === 'dir_only') setDirOnly(c.arg === 'on')
+    else if (c.cmd === 'file_only') setFileOnly(c.arg === 'on')
     else if (c.cmd === 'filter') setFilter(String(c.arg == null ? '' : c.arg))
     else if (c.cmd === 'edit') setView(v => (v ? { ...v, edit: c.arg === 'on' } : v))
     else if (c.cmd === 'content') setView(v => (v ? { ...v, edit: true, content: String(c.arg == null ? '' : c.arg) } : v))
@@ -569,6 +585,7 @@ function TreeApp({ open, setOpen }) {
       apiGet(API + '/api/ui/state', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ inst: INST, seq: (rptSeq += 1, localStorage.setItem('htv.rseq', String(rptSeq)), rptSeq), open, full,
+        dir_only: dirOnly, file_only: fileOnly,
         harnessIds: (hRef.current || []).map(x => x.id),
         openDirs: [...new Set(H.flatMap(x => [...x.open].map(bare)))],
         selected: info && info.path ? bare((info.h || 'default') + '/' + info.path) : null,
@@ -584,7 +601,7 @@ function TreeApp({ open, setOpen }) {
       }).catch(() => {})
     }, 200)
     return () => clearTimeout(t)
-  }, [open, full, H, sel, view, info, treeW, filter, adding,
+  }, [open, full, dirOnly, fileOnly, H, sel, view, info, treeW, filter, adding,
       addPath, addErr, err, pos, size, marked, delOpen, delErr])
 
   const load = () => {
@@ -752,6 +769,7 @@ function TreeApp({ open, setOpen }) {
   }
   useEffect(() => { if (open) load() }, [full, open])
   useEffect(() => { try { localStorage.setItem(LS_FULL, full ? '1' : '0') } catch (e) {} }, [full])
+  useEffect(() => { try { localStorage.setItem(LS_DIRONLY, dirOnly ? '1' : '0'); localStorage.setItem(LS_FILEONLY, fileOnly ? '1' : '0') } catch (e) {} }, [dirOnly, fileOnly])
   // позиция всегда дефолтная при каждом открытии (размер при этом сохраняется)
   useEffect(() => { if (open) setPos(null) }, [open])
 
@@ -857,6 +875,15 @@ function TreeApp({ open, setOpen }) {
           jsx('input', { type: 'checkbox', checked: full, onChange: e => setFull(e.target.checked) }),
           'всё дерево'
         ] }),
+        // «только папки» / «только файлы» — опции поиска (фича пользователя 02.12.2026)
+        jsxs('label', { className: 'htv-lbl', title: 'Показывать только папки', children: [
+          jsx('input', { type: 'checkbox', checked: dirOnly, onChange: e => setDirOnly(e.target.checked) }),
+          'папки'
+        ] }),
+        jsxs('label', { className: 'htv-lbl', title: 'Показывать только файлы', children: [
+          jsx('input', { type: 'checkbox', checked: fileOnly, onChange: e => setFileOnly(e.target.checked) }),
+          'файлы'
+        ] }),
         hiddenCount ? jsx('button', { className: 'htv-btn ghost', type: 'button',
           title: 'Убрано из списка: ' + hiddenCount + ' — показать и вернуть',
           onClick: () => setHiddenOpen(true), children: '👁 ' + hiddenCount }) : null,
@@ -928,7 +955,8 @@ function TreeApp({ open, setOpen }) {
                     // корень не рендерим строкой — его роль играет цветная шапка секции
                     ? jsx('div', { children: (h.tree.children || []).map(c => jsx(Node, {
                         n: c, depth: 0, open: h.open,
-                        setOpen: upd => patchH(h.id, x => ({ open: upd(x.open) })), filter: f, sel, pick,
+                        setOpen: upd => patchH(h.id, x => ({ open: upd(x.open) })), filter: f,
+                        dirOnly, fileOnly, sel, pick,
                         markOn: !!(view && view.edit), markedSet: marked, toggleMark, hideNode
                       }, c.hid + '/' + c.path)) }, h.id)
                     : jsx('div', { className: 'htv-empty', style: { padding: 10 }, children: 'нет доступа к папке' }))
