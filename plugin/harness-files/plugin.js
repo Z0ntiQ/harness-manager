@@ -28,6 +28,7 @@ const LS_OPEN = 'htv.open'
 const LS_FULL = 'htv.full'
 const LS_DIRONLY = 'htv.dironly'    // фильтр: только папки (фича 02.12.2026)
 const LS_FILEONLY = 'htv.fileonly'  // фильтр: только файлы
+const LS_EXPANDHITS = 'htv.expandhits'  // содержимое найденной папки целиком (фича 02.12.2026)
 const LS_SIZE = 'htv.size'
 const DEF_W = 800
 const DEF_H = 460
@@ -91,6 +92,12 @@ const CSS = `
 .htv-addrow .err{color:var(--htv-warn);font:400 11px/1 inherit;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .htv-bpath{flex:1;min-width:0;color:var(--htv-mut);font:400 11px/1 inherit;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .htv-lbl{display:inline-flex;align-items:center;gap:6px;font:400 12px/1 inherit;color:var(--htv-mut);cursor:pointer;user-select:none}
+/* выпадашка опций поиска и показа (фича пользователя 02.12.2026) */
+.htv-ddwrap{position:relative;display:inline-flex}
+.htv-ddmask{position:absolute;inset:0;z-index:39}
+.htv-dd{position:absolute;top:30px;right:0;z-index:40;min-width:250px;display:flex;flex-direction:column;gap:9px;
+  padding:10px 12px;border-radius:9px;background:var(--htv-bg);border:1px solid var(--htv-acc);
+  box-shadow:0 12px 32px rgba(0,0,0,.35)}
 .htv-btn{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:7px;
   border:1px solid var(--htv-line);background:transparent;color:var(--htv-fg);font:500 12px/1 inherit;cursor:pointer}
 .htv-btn:hover{background:var(--chrome-action-hover,rgba(128,128,128,.14))}
@@ -209,7 +216,7 @@ const plural = (n, one, few, many) => {
   return n + ' ' + (m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? few : many)
 }
 // ---- дерево (ключи узлов — hid/path) ----
-function Node({ n, depth, open, setOpen, filter, dirOnly, fileOnly, sel, pick, markOn, markedSet, toggleMark, hideNode }) {
+function Node({ n, depth, open, setOpen, filter, dirOnly, fileOnly, expandHits, sel, pick, markOn, markedSet, toggleMark, hideNode }) {
   const key = n.hid + '/' + n.path
   // Фильтр (правило пользователя 02.12.2026): остаются только объекты,
   // имя которых НАЧИНАЕТСЯ с введённой последовательности, любая длина от 1.
@@ -233,8 +240,11 @@ function Node({ n, depth, open, setOpen, filter, dirOnly, fileOnly, sel, pick, m
   if (n.type === 'dir') {
     const op = open.has(key)
     // kids уже отсортированы сервером (папки первыми, имена по алфавиту).
+    // «всё в найденной папке»: у совпавшей папки дети рисуются без фильтра —
+    // всё её дерево целиком (фича пользователя 02.12.2026).
+    const kidFilter = (expandHits && hit) ? '' : filter
     const kids = (n.children || [])
-      .map(c => jsx(Node, { n: c, depth: depth + 1, open, setOpen, filter, dirOnly, fileOnly, sel, pick,
+      .map(c => jsx(Node, { n: c, depth: depth + 1, open, setOpen, filter: kidFilter, dirOnly, fileOnly, expandHits, sel, pick,
         markOn, markedSet, toggleMark, hideNode }, c.hid + '/' + c.path))
     // «только файлы»: строки папок скрыты, обход идёт всегда — файлы
     // видны плоским списком (фича 02.12.2026).
@@ -304,6 +314,9 @@ function TreeApp({ open, setOpen }) {
   const [fileOnly, setFileOnlyRaw] = useState(() => localStorage.getItem(LS_FILEONLY) === '1')
   const setDirOnly = v => { setDirOnlyRaw(v); if (v) setFileOnlyRaw(false) }
   const setFileOnly = v => { setFileOnlyRaw(v); if (v) setDirOnlyRaw(false) }
+  // «всё в найденной папке»: совпала папка — показываем её дерево целиком.
+  const [expandHits, setExpandHits] = useState(() => localStorage.getItem(LS_EXPANDHITS) === '1')
+  const [dd, setDD] = useState(false)  // выпадашка опций открыта (не сохраняется)
   const [sel, setSel] = useState(null)              // ключ 'hid/path'
   const [info, setInfo] = useState(null)            // ответ /api/file (содержит h)
   const [view, setView] = useState(null)            // {content,orig,edit,saved} — просмотр/правка файла
@@ -463,6 +476,7 @@ function TreeApp({ open, setOpen }) {
     else if (c.cmd === 'full') setFull(c.arg === 'on')
     else if (c.cmd === 'dir_only') setDirOnly(c.arg === 'on')
     else if (c.cmd === 'file_only') setFileOnly(c.arg === 'on')
+    else if (c.cmd === 'expand_hits') setExpandHits(c.arg === 'on')
     else if (c.cmd === 'filter') setFilter(String(c.arg == null ? '' : c.arg))
     else if (c.cmd === 'edit') setView(v => (v ? { ...v, edit: c.arg === 'on' } : v))
     else if (c.cmd === 'content') setView(v => (v ? { ...v, edit: true, content: String(c.arg == null ? '' : c.arg) } : v))
@@ -585,7 +599,7 @@ function TreeApp({ open, setOpen }) {
       apiGet(API + '/api/ui/state', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ inst: INST, seq: (rptSeq += 1, localStorage.setItem('htv.rseq', String(rptSeq)), rptSeq), open, full,
-        dir_only: dirOnly, file_only: fileOnly,
+        dir_only: dirOnly, file_only: fileOnly, expand_hits: expandHits,
         harnessIds: (hRef.current || []).map(x => x.id),
         openDirs: [...new Set(H.flatMap(x => [...x.open].map(bare)))],
         selected: info && info.path ? bare((info.h || 'default') + '/' + info.path) : null,
@@ -601,7 +615,7 @@ function TreeApp({ open, setOpen }) {
       }).catch(() => {})
     }, 200)
     return () => clearTimeout(t)
-  }, [open, full, dirOnly, fileOnly, H, sel, view, info, treeW, filter, adding,
+  }, [open, full, dirOnly, fileOnly, expandHits, H, sel, view, info, treeW, filter, adding,
       addPath, addErr, err, pos, size, marked, delOpen, delErr])
 
   const load = () => {
@@ -769,7 +783,7 @@ function TreeApp({ open, setOpen }) {
   }
   useEffect(() => { if (open) load() }, [full, open])
   useEffect(() => { try { localStorage.setItem(LS_FULL, full ? '1' : '0') } catch (e) {} }, [full])
-  useEffect(() => { try { localStorage.setItem(LS_DIRONLY, dirOnly ? '1' : '0'); localStorage.setItem(LS_FILEONLY, fileOnly ? '1' : '0') } catch (e) {} }, [dirOnly, fileOnly])
+  useEffect(() => { try { localStorage.setItem(LS_DIRONLY, dirOnly ? '1' : '0'); localStorage.setItem(LS_FILEONLY, fileOnly ? '1' : '0'); localStorage.setItem(LS_EXPANDHITS, expandHits ? '1' : '0') } catch (e) {} }, [dirOnly, fileOnly, expandHits])
   // позиция всегда дефолтная при каждом открытии (размер при этом сохраняется)
   useEffect(() => { if (open) setPos(null) }, [open])
 
@@ -871,19 +885,32 @@ function TreeApp({ open, setOpen }) {
         jsx('span', { className: 'htv-spacer' }),
         jsx('input', { className: 'htv-search', placeholder: adding ? 'часть имени — поиск вглубь…' : 'фильтр по имени…', value: filter,
           onChange: e => setFilter(e.target.value), onPointerDown: e => e.stopPropagation() }),
-        jsxs('label', { className: 'htv-lbl', children: [
-          jsx('input', { type: 'checkbox', checked: full, onChange: e => setFull(e.target.checked) }),
-          'всё дерево'
+        // Все настройки поиска и показа — в выпадашке со списком чекбоксов
+        // (фича пользователя 02.12.2026). Открыто/закрыто — по кнопке; клик
+        // мимо закрывает (маска под меню).
+        jsxs('span', { className: 'htv-ddwrap', children: [
+          jsx('button', { className: 'htv-btn ghost', type: 'button', title: 'Настройки поиска и показа',
+            onClick: () => setDD(d => !d), children: '⚙ опции' }),
+          dd ? jsxs('div', { className: 'htv-dd', children: [
+            jsxs('label', { className: 'htv-lbl', title: 'Включая скрытые файлы и папки', children: [
+              jsx('input', { type: 'checkbox', checked: full, onChange: e => setFull(e.target.checked) }),
+              'всё дерево'
+            ] }),
+            jsxs('label', { className: 'htv-lbl', title: 'Показывать только папки', children: [
+              jsx('input', { type: 'checkbox', checked: dirOnly, onChange: e => setDirOnly(e.target.checked) }),
+              'только папки'
+            ] }),
+            jsxs('label', { className: 'htv-lbl', title: 'Показывать только файлы', children: [
+              jsx('input', { type: 'checkbox', checked: fileOnly, onChange: e => setFileOnly(e.target.checked) }),
+              'только файлы'
+            ] }),
+            jsxs('label', { className: 'htv-lbl', title: 'Совпала папка — показать её содержимое целиком', children: [
+              jsx('input', { type: 'checkbox', checked: expandHits, onChange: e => setExpandHits(e.target.checked) }),
+              'всё в найденной папке'
+            ] }),
+          ] }) : null
         ] }),
-        // «только папки» / «только файлы» — опции поиска (фича пользователя 02.12.2026)
-        jsxs('label', { className: 'htv-lbl', title: 'Показывать только папки', children: [
-          jsx('input', { type: 'checkbox', checked: dirOnly, onChange: e => setDirOnly(e.target.checked) }),
-          'папки'
-        ] }),
-        jsxs('label', { className: 'htv-lbl', title: 'Показывать только файлы', children: [
-          jsx('input', { type: 'checkbox', checked: fileOnly, onChange: e => setFileOnly(e.target.checked) }),
-          'файлы'
-        ] }),
+        dd ? jsx('div', { className: 'htv-ddmask', onPointerDown: e => { e.stopPropagation(); setDD(false) } }) : null,
         hiddenCount ? jsx('button', { className: 'htv-btn ghost', type: 'button',
           title: 'Убрано из списка: ' + hiddenCount + ' — показать и вернуть',
           onClick: () => setHiddenOpen(true), children: '👁 ' + hiddenCount }) : null,
@@ -956,7 +983,7 @@ function TreeApp({ open, setOpen }) {
                     ? jsx('div', { children: (h.tree.children || []).map(c => jsx(Node, {
                         n: c, depth: 0, open: h.open,
                         setOpen: upd => patchH(h.id, x => ({ open: upd(x.open) })), filter: f,
-                        dirOnly, fileOnly, sel, pick,
+                        dirOnly, fileOnly, expandHits, sel, pick,
                         markOn: !!(view && view.edit), markedSet: marked, toggleMark, hideNode
                       }, c.hid + '/' + c.path)) }, h.id)
                     : jsx('div', { className: 'htv-empty', style: { padding: 10 }, children: 'нет доступа к папке' }))
