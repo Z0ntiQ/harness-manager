@@ -185,7 +185,10 @@ def build_tree(abs_dir, rel='', full=False, excl=None, cdirs=None,
         return entries
     dirs, files = [], []
     for name in names:
-        if name.startswith('.'):  # скрытое — вне дерева в любом режиме
+        # Скрытое: в обычном режиме вне дерева; в «всё дерево» (full) входит
+        # на общих правилах — фильтр по имени их находит (запрос пользователя
+        # 02.12.2026). Служебный шум (EXCLUDE_DIRS, HOME_NOISE) исключён всегда.
+        if name.startswith('.') and not full:
             continue
         full_path = os.path.join(abs_dir, name)
         r = f'{rel}/{name}' if rel else name

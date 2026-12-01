@@ -706,8 +706,12 @@ function TreeApp({ open, setOpen }) {
       jsx('button', { className: 'htv-btn', type: 'button', onClick: unhideAll, children: '↩ вернуть все' }),
       jsx('button', { className: 'htv-btn ghost', type: 'button', onClick: () => setHiddenOpen(false), children: '✕ к дереву' })
     ] }, 'hidden-bar')]
+    // Фильтр по имени действует и в списке убранного (запрос пользователя
+    // 02.12.2026): совпадение с относительным путём, регистр не важен.
+    const q = filter.trim().toLowerCase()
     for (const hid of Object.keys(excluded || {})) {
       for (const p of (excluded[hid] || [])) {
+        if (q && !(p === '.' ? 'вся папка' : p).toLowerCase().includes(q)) continue
         rows.push(jsxs('div', { className: 'htv-row', style: { paddingLeft: '10px' }, children: [
           jsx('span', { children: p === '.' ? '🗂 вся папка харнеса' : '👁 ' + p }),
           jsx('span', { className: 'htv-cnt', children: names[hid] || hid }),
