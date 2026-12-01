@@ -493,6 +493,7 @@ function TreeApp({ open, setOpen }) {
     else if (c.cmd === 'reload') reloadSel()
     else if (c.cmd === 'tree_reload') load()
     else if (c.cmd === 'full') setFull(c.arg === 'on')
+    else if (c.cmd === 'dd') setDD(c.arg === 'on')
     else if (c.cmd === 'show_dirs') setDirOn(c.arg === 'on')
     else if (c.cmd === 'show_files') setFileOn(c.arg === 'on')
     else if (c.cmd === 'expand_hits') setExpandHits(c.arg === 'on')
@@ -627,14 +628,14 @@ function TreeApp({ open, setOpen }) {
         dirty: !!(view && view.content !== view.orig),
         sections_collapsed: (hRef.current || []).filter(x => x.collapsed).map(x => x.id),
         add_open: adding, add_path: addPath, add_err: addErr,
-        hidden_open: hiddenOpen,
+        hidden_open: hiddenOpen, dd_open: dd,
         marked: [...marked].map(bare), del_open: delOpen, del_err: delErr,
         server_err: err, pos: pos, size: size,
         tree_w: treeW, recent: recentList(), objects: objectStates() })
       }).catch(() => {})
     }, 200)
     return () => clearTimeout(t)
-  }, [open, full, dirOn, fileOn, expandHits, H, sel, view, info, treeW, filter, adding,
+  }, [open, full, dirOn, fileOn, expandHits, dd, H, sel, view, info, treeW, filter, adding,
       addPath, addErr, err, pos, size, marked, delOpen, delErr])
 
   const load = () => {

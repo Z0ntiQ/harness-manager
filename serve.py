@@ -41,7 +41,7 @@ UI_CMDS = {'open', 'close', 'expand', 'collapse', 'select', 'close_file', 'full'
            'reload', 'tree_reload', 'filter', 'edit', 'content', 'save', 'revert',
            'section', 'add_harness', 'add_close', 'add_path', 'add_up', 'add_submit',
            'hide', 'unhide', 'hide_show', 'hide_hide', 'unhide_all',
-           'pos', 'size', 'treew',
+           'pos', 'size', 'treew', 'dd',
            'mark', 'unmark_all', 'del', 'del_yes', 'del_no'}
 _ui = UiBroker()
 
