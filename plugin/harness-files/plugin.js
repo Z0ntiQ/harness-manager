@@ -209,7 +209,12 @@ const plural = (n, one, few, many) => {
 // ---- дерево (ключи узлов — hid/path) ----
 function Node({ n, depth, open, setOpen, filter, sel, pick, markOn, markedSet, toggleMark, hideNode }) {
   const key = n.hid + '/' + n.path
-  const hit = filter && n.name.toLowerCase().includes(filter)
+  // Фильтр (правило пользователя 02.12.2026): остаются только объекты,
+  // имя которых НАЧИНАЕТСЯ с введённой последовательности, любая длина от 1.
+  const hit = filter && n.name.toLowerCase().startsWith(filter)
+  // Путь к совпадению серым рядом: предков-контейнеров в списке нет,
+  // адрес должен быть виден на самой строке (02.12.2026).
+  const parentPath = n.path.includes('/') ? n.path.slice(0, n.path.lastIndexOf('/')) : ''
   // градиент свежести (правило пользователя 30.11.2026): 0 мин -> жёлто-зелёное свечение,
   // 2 ч -> тусклый зелёный, дальше обычный цвет
   const age = n.mtime ? Date.now() / 1000 - n.mtime : 1e12
@@ -229,7 +234,11 @@ function Node({ n, depth, open, setOpen, filter, sel, pick, markOn, markedSet, t
     const kids = (n.children || [])
       .map(c => jsx(Node, { n: c, depth: depth + 1, open, setOpen, filter, sel, pick,
         markOn, markedSet, toggleMark, hideNode }, c.hid + '/' + c.path))
-    if (filter && !hit && kids.length === 0) return null
+    // Предок без совпадения строку не получает — подходящие потомки
+    // поднимаются вверх (правило пользователя 02.12.2026: в списке только совпадения).
+    if (filter && !hit) {
+      return kids.length ? jsx('div', { children: kids }, key) : null
+    }
     const show = filter || op
     return jsxs('div', {
       children: [
@@ -239,7 +248,7 @@ function Node({ n, depth, open, setOpen, filter, sel, pick, markOn, markedSet, t
           children: [
             jsx('span', { className: 'htv-arw' + (show && !filter ? ' op' : ''), children: '▶' }),
             jsx('span', { className: 'htv-nm dir', style: nmStyle, children: '📁 ' + n.name }),
-            jsx('span', { className: 'htv-cnt', children: plural(n.files || 0, 'файл', 'файла', 'файлов') }),
+            jsx('span', { className: 'htv-cnt', children: filter ? parentPath : plural(n.files || 0, 'файл', 'файла', 'файлов') }),
             markOn ? jsx('input', { type: 'checkbox', className: 'htv-mark', checked: markedSet.has(key),
               title: 'пометить на удаление', onClick: e => e.stopPropagation(),
               onChange: () => toggleMark(key) }) : null,
@@ -259,6 +268,7 @@ function Node({ n, depth, open, setOpen, filter, sel, pick, markOn, markedSet, t
     onClick: () => { haptic('tap'); pick(n) },
     children: [
       jsx('span', { className: 'htv-nm', style: nmStyle, children: ['📄 ', n.name] }),
+      filter ? jsx('span', { className: 'htv-cnt', children: parentPath }) : null,
       markOn ? jsx('input', { type: 'checkbox', className: 'htv-mark', checked: markedSet.has(key),
         title: 'пометить на удаление', onClick: e => e.stopPropagation(),
         onChange: () => toggleMark(key) }) : null,
@@ -706,12 +716,13 @@ function TreeApp({ open, setOpen }) {
       jsx('button', { className: 'htv-btn', type: 'button', onClick: unhideAll, children: '↩ вернуть все' }),
       jsx('button', { className: 'htv-btn ghost', type: 'button', onClick: () => setHiddenOpen(false), children: '✕ к дереву' })
     ] }, 'hidden-bar')]
-    // Фильтр по имени действует и в списке убранного (запрос пользователя
-    // 02.12.2026): совпадение с относительным путём, регистр не важен.
+    // Фильтр в списке убранного — та же логика, что в дереве: начало имени
+    // объекта (запрос пользователя 02.12.2026).
     const q = filter.trim().toLowerCase()
     for (const hid of Object.keys(excluded || {})) {
       for (const p of (excluded[hid] || [])) {
-        if (q && !(p === '.' ? 'вся папка' : p).toLowerCase().includes(q)) continue
+        const base = p === '.' ? 'вся папка' : p.slice(p.lastIndexOf('/') + 1)
+        if (q && !base.toLowerCase().startsWith(q)) continue
         rows.push(jsxs('div', { className: 'htv-row', style: { paddingLeft: '10px' }, children: [
           jsx('span', { children: p === '.' ? '🗂 вся папка харнеса' : '👁 ' + p }),
           jsx('span', { className: 'htv-cnt', children: names[hid] || hid }),
@@ -824,7 +835,8 @@ function TreeApp({ open, setOpen }) {
 
   if (!open) return null
   const term = filter.trim()
-  const f = term.length >= 2 ? term.toLowerCase() : ''
+  // Порога длины нет: одна буква тоже фильтрует (правило пользователя 02.12.2026).
+  const f = term.toLowerCase()
 
   const style = { width: size.w + 'px', height: size.h + 'px' }
   if (pos) { style.left = pos.x + 'px'; style.top = pos.y + 'px'; style.transform = 'none' }
