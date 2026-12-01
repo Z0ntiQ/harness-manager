@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # Симуляция правил фильтра панели (зеркало Node из plugin.js) на живом дереве HTV.
 # Инварианты проверяются программно: PASS/FAIL на каждый кейс.
+# Семантика 02.12.2026: «папки»/«файлы» — комбинируемые включатели типа,
+# оба включены = без фильтра (слово «только» убрано по команде пользователя).
 import json, urllib.request, itertools
 
 API = 'http://127.0.0.1:8791'
@@ -12,15 +14,15 @@ def tree(full):
 def hit(n, f):
     return bool(f) and n['name'].lower().startswith(f)
 
-def render(ns, f, dirOnly, fileOnly, expandHits):
+def render(ns, f, showDirs, showFiles, expandHits):
     """Точное зеркало Node: возвращает список отрисованных строк (имя, тип, путь)."""
     out = []
     for n in ns:
         if n['type'] == 'dir':
             kids = render(n.get('children') or [],
                           '' if (expandHits and hit(n, f)) else f,
-                          dirOnly, fileOnly, expandHits)
-            if fileOnly:                      # строки папок скрыты, обход всегда
+                          showDirs, showFiles, expandHits)
+            if not showDirs:                  # строки папок скрыты, обход всегда
                 out += kids
                 continue
             if f and not hit(n, f):           # предок без совпадения — дети вверх
@@ -29,7 +31,7 @@ def render(ns, f, dirOnly, fileOnly, expandHits):
             out.append((n['name'], 'dir', n['path']))
             out += kids                       # в режиме фильтра показ всегда
         else:
-            if dirOnly:
+            if not showFiles:
                 continue
             if f and not hit(n, f):
                 continue
@@ -43,13 +45,13 @@ def subtree_rows(ns):  # содержимое папки целиком (для 
         out += subtree_rows(n.get('children') or [])
     return out
 
-def check(rows, f, dirOnly, fileOnly, expandHits, roots):
+def check(rows, f, showDirs, showFiles, expandHits, roots):
     """Инварианты состояния. Возвращает список нарушений."""
     bad = []
-    if dirOnly and any(t == 'file' for _, t, _ in rows):
-        bad.append('dirOnly: есть файловые строки')
-    if fileOnly and any(t == 'dir' for _, t, _ in rows):
-        bad.append('fileOnly: есть строки папок')
+    if not showFiles and any(t == 'file' for _, t, _ in rows):
+        bad.append('файлы выключены: есть файловые строки')
+    if not showDirs and any(t == 'dir' for _, t, _ in rows):
+        bad.append('папки выключены: есть строки папок')
     if f and not expandHits:  # только совпадения с начала имени
         for nm, _, _ in rows:
             if not nm.lower().startswith(f):
@@ -71,22 +73,24 @@ def check(rows, f, dirOnly, fileOnly, expandHits, roots):
 
 T = {c: tree(c) for c in (False, True)}
 QUERIES = ['', 'con', 'test', 'sk']
-STATES = list(itertools.product([False, True], [0, 1, 2], [False, True]))  # full, тип(0 нет,1 папки,2 файлы), expandHits
+# 4 комбинации чекбоксов (папки, файлы) — обе включены = без ограничений
+PAIRS = [(True, True), (True, False), (False, True), (False, False)]
+STATES = list(itertools.product([False, True], PAIRS, [False, True]))
 fails = 0
-print(f'{"full":5} {"тип":6} {"expH":5} {"q":7} {"строк":>6}  инварианты')
-for full, typ, eh in STATES:
-    do, fo = typ == 1, typ == 2
+print(f'{"full":5} {"показ":11} {"expH":5} {"q":7} {"строк":>6}  инварианты')
+for full, (sd, sf), eh in STATES:
+    label = '+'.join(x for x, on in (('папки', sd), ('файлы', sf)) if on) or 'ничего'
     for q in QUERIES:
         roots = T[full]
-        rows = render(roots, q.lower(), do, fo, eh)
-        bad = check(rows, q.lower(), do, fo, eh, roots)
+        rows = render(roots, q.lower(), sd, sf, eh)
+        bad = check(rows, q.lower(), sd, sf, eh, roots)
         st = 'FAIL: ' + bad[0] if bad else 'PASS'
         if bad: fails += 1
-        print(f'{str(full):5} {["нет","папки","файлы"][typ]:6} {str(eh):5} {q or "—":7} {len(rows):6}  {st}')
+        print(f'{str(full):5} {label:11} {str(eh):5} {q or "—":7} {len(rows):6}  {st}')
 print()
 # точечные сверки чисел
-r_all = render(T[True], 'con', False, False, False)
-r_eh = render(T[True], 'con', False, False, True)
+r_all = render(T[True], 'con', True, True, False)
+r_eh = render(T[True], 'con', True, True, True)
 print(f'expandHits на живом дереве: q="con" без фичи {len(r_all)} строк, с фичей {len(r_eh)} строк '
       f'(прирост = содержимое найденных папок)')
 print('ИТОГ:', 'FAILS=' + str(fails) if fails else 'все кейсы PASS')
