@@ -98,9 +98,10 @@ const CSS = `
 .htv-dd{position:absolute;top:30px;right:0;z-index:40;min-width:250px;display:flex;flex-direction:column;gap:9px;
   padding:10px 12px;border-radius:9px;background:var(--htv-bg);border:1px solid var(--htv-acc);
   box-shadow:0 12px 32px rgba(0,0,0,.35)}
-/* шестерёнка: цвет и медленное вращение, когда включена любая опция (фича 02.12.2026) */
-.htv-gear{display:inline-block;transition:transform .3s}
-.htv-btn.on{border-color:var(--htv-acc);color:var(--htv-acc)}
+/* шестерёнка: салатовый как у «+H» и медленное вращение, когда включена любая
+   опция (фича 02.12.2026; цвет по команде пользователя 02.12.2026) */
+.htv-gear{display:inline-block;font-size:15px;line-height:1;transition:transform .3s}
+.htv-btn.on{border-color:var(--htv-neon);color:var(--htv-neon)}
 .htv-btn.on .htv-gear{animation:htv-spin 6s linear infinite}
 @keyframes htv-spin{to{transform:rotate(360deg)}}
 @media (prefers-reduced-motion:reduce){.htv-btn.on .htv-gear{animation:none}}
@@ -901,7 +902,9 @@ function TreeApp({ open, setOpen }) {
               ? 'Настройки поиска и показа — включена хотя бы одна опция'
               : 'Настройки поиска и показа',
             onClick: () => setDD(d => !d), children: [
-              jsx('span', { className: 'htv-gear', children: '⚙' }), 'опции'
+              // U+FE0E — текстовое начертание: иначе macOS может рисовать цветной
+              // эмодзи и CSS-цвет к глифу не применится.
+              jsx('span', { className: 'htv-gear', children: '⚙\uFE0E' }), 'опции'
             ] }),
           dd ? jsxs('div', { className: 'htv-dd', children: [
             jsxs('label', { className: 'htv-lbl', title: 'Включая скрытые файлы и папки', children: [
