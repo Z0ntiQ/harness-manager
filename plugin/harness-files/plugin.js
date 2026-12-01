@@ -98,6 +98,12 @@ const CSS = `
 .htv-dd{position:absolute;top:30px;right:0;z-index:40;min-width:250px;display:flex;flex-direction:column;gap:9px;
   padding:10px 12px;border-radius:9px;background:var(--htv-bg);border:1px solid var(--htv-acc);
   box-shadow:0 12px 32px rgba(0,0,0,.35)}
+/* шестерёнка: цвет и медленное вращение, когда включена любая опция (фича 02.12.2026) */
+.htv-gear{display:inline-block;transition:transform .3s}
+.htv-btn.on{border-color:var(--htv-acc);color:var(--htv-acc)}
+.htv-btn.on .htv-gear{animation:htv-spin 6s linear infinite}
+@keyframes htv-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.htv-btn.on .htv-gear{animation:none}}
 .htv-btn{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:7px;
   border:1px solid var(--htv-line);background:transparent;color:var(--htv-fg);font:500 12px/1 inherit;cursor:pointer}
 .htv-btn:hover{background:var(--chrome-action-hover,rgba(128,128,128,.14))}
@@ -889,8 +895,14 @@ function TreeApp({ open, setOpen }) {
         // (фича пользователя 02.12.2026). Открыто/закрыто — по кнопке; клик
         // мимо закрывает (маска под меню).
         jsxs('span', { className: 'htv-ddwrap', children: [
-          jsx('button', { className: 'htv-btn ghost', type: 'button', title: 'Настройки поиска и показа',
-            onClick: () => setDD(d => !d), children: '⚙ опции' }),
+          jsx('button', { className: 'htv-btn ghost' + ((full || dirOnly || fileOnly || expandHits) ? ' on' : ''),
+            type: 'button',
+            title: (full || dirOnly || fileOnly || expandHits)
+              ? 'Настройки поиска и показа — включена хотя бы одна опция'
+              : 'Настройки поиска и показа',
+            onClick: () => setDD(d => !d), children: [
+              jsx('span', { className: 'htv-gear', children: '⚙' }), 'опции'
+            ] }),
           dd ? jsxs('div', { className: 'htv-dd', children: [
             jsxs('label', { className: 'htv-lbl', title: 'Включая скрытые файлы и папки', children: [
               jsx('input', { type: 'checkbox', checked: full, onChange: e => setFull(e.target.checked) }),
